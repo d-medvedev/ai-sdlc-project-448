@@ -333,4 +333,58 @@ describe("отзыв временного разрешения", () => {
 
     expect(revokeResult).toEqual({ kind: "already-revoked" });
   });
+
+  it("при выдаче возвращает прежнее сообщение о неверной форме даты, а не текст про момент расчёта", () => {
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+
+    expect(
+      result.current.grantPermission(
+        { type: "user", id: "vera" },
+        "ledger",
+        "not-a-date",
+        "2026-12-01T18:00",
+      ),
+    ).toEqual({ kind: "invalid", message: "Укажите корректное время" });
+    expect(result.current.config).toEqual(seedConfig);
+  });
+
+  it("при выдаче сохраняет прежние сообщения для несуществующего и неоднозначного времени", () => {
+    const { result } = renderHook(() => useSimulator("Europe/Berlin"));
+
+    expect(
+      result.current.grantPermission(
+        { type: "user", id: "vera" },
+        "ledger",
+        "2026-03-29T02:30",
+        "2026-03-29T12:00",
+      ),
+    ).toEqual({ kind: "invalid", message: "Такого времени не существует" });
+    expect(
+      result.current.grantPermission(
+        { type: "user", id: "vera" },
+        "ledger",
+        "2026-10-25T02:30",
+        "2026-10-25T12:00",
+      ),
+    ).toEqual({ kind: "invalid", message: "Это время неоднозначно" });
+  });
+
+  it("при отзыве неверная форма поля сообщает про момент расчёта и не трогает конфигурацию", () => {
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+    const permissionId = grantTemporary(result);
+    const before = result.current.config;
+
+    expect(result.current.revokePermission(permissionId, "not-a-date")).toEqual({
+      kind: "invalid",
+      message: "Укажите момент расчёта",
+    });
+    expect(result.current.config).toEqual(before);
+
+    act(() => {
+      result.current.revokePermission(permissionId, "2026-03-01T10:00");
+    });
+    expect(result.current.revokePermission(permissionId, "another-bad-value")).toEqual({
+      kind: "already-revoked",
+    });
+  });
 });

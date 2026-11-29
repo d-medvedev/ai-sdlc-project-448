@@ -72,6 +72,17 @@ describe("отображение момента отзыва", () => {
     expect(formatRevokedTerm(permission, "Europe/Moscow")).toBeNull();
   });
 
+  it("возвращает null у постоянного разрешения даже при заданном revokedAt (дефект данных)", () => {
+    const permission: Permission = {
+      id: "p1",
+      subject: { type: "user", id: "anna" },
+      serviceId: "ledger",
+      revokedAt: "2026-03-01T06:00:00.000Z",
+    };
+
+    expect(formatRevokedTerm(permission, "Europe/Moscow")).toBeNull();
+  });
+
   it("возвращает null при неразбираемом моменте отзыва", () => {
     expect(
       formatRevokedTerm(

@@ -52,7 +52,18 @@ export type Simulator = {
   importJson: (text: string) => ImportResult;
 };
 
-const invalidMoment = (reason: ParseReason): RevokeResult | GrantResult => {
+const grantInvalidMoment = (reason: ParseReason): GrantResult => {
+  switch (reason) {
+    case "nonexistent":
+      return { kind: "invalid", message: "Такого времени не существует" };
+    case "ambiguous":
+      return { kind: "invalid", message: "Это время неоднозначно" };
+    default:
+      return { kind: "invalid", message: "Укажите корректное время" };
+  }
+};
+
+const revokeInvalidMoment = (reason: ParseReason): RevokeResult => {
   switch (reason) {
     case "nonexistent":
       return { kind: "invalid", message: "Такого времени не существует" };
@@ -73,7 +84,7 @@ const parseRevokeMoment = (
       ? parseLocalDateTime(evaluationTime, timeZone)
       : parseLocalDateTime(value, timeZone);
   if (!parsed.ok) {
-    return { ok: false, result: invalidMoment(parsed.reason) as RevokeResult };
+    return { ok: false, result: revokeInvalidMoment(parsed.reason) };
   }
   return { ok: true, instant: parsed.instant };
 };
@@ -121,11 +132,11 @@ export const useSimulator = (timeZone: string = browserTimeZone()): Simulator =>
     if (startsAt !== "") {
       const from = parseLocalDateTime(startsAt, timeZone);
       if (!from.ok) {
-        return invalidMoment(from.reason) as GrantResult;
+        return grantInvalidMoment(from.reason);
       }
       const until = parseLocalDateTime(expiresAt, timeZone);
       if (!until.ok) {
-        return invalidMoment(until.reason) as GrantResult;
+        return grantInvalidMoment(until.reason);
       }
       if (from.instant.getTime() >= until.instant.getTime()) {
         return { kind: "invalid", message: "Начало должно быть раньше окончания" };

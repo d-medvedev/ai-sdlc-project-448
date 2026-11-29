@@ -20,10 +20,11 @@ export const formatPermissionTerm = (permission: Permission, timeZone: string): 
   return `${start.date}, ${start.time} ${start.offset} — ${end.date}, ${end.time} ${end.offset} (${timeZone})`;
 };
 
-/** Момент досрочного отзыва для панели разрешений; без отзыва или у постоянного — `null`. */
+/** Момент досрочного отзыва для панели разрешений; только у временного с истёкшим либо
+ *  заданным моментом отзыва. У постоянного, неотозванного или с неразбираемым моментом — `null`. */
 export const formatRevokedTerm = (permission: Permission, timeZone: string): string | null => {
-  const { revokedAt } = permission;
-  if (revokedAt === undefined) {
+  const { validFrom, validUntil, revokedAt } = permission;
+  if (validFrom === undefined || validUntil === undefined || revokedAt === undefined) {
     return null;
   }
   const milliseconds = Date.parse(revokedAt);

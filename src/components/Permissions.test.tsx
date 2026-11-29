@@ -7,6 +7,7 @@ import { seedConfig } from "../app/seed";
 import { STORAGE_KEY } from "../app/storage";
 import type { Config } from "../app";
 import { App } from "./App";
+import { PermissionsPanel } from "./PermissionsPanel";
 
 const renderApp = (timeZone?: string) =>
   render(
@@ -277,6 +278,31 @@ describe("отзыв временного разрешения в интерфе
     expect(fields).toHaveLength(1);
     expect(fields[0]).toHaveAttribute("type", "datetime-local");
     expect(fields[0]).toHaveValue("");
+  });
+
+  it("не показывает термин отзыва у постоянного разрешения даже при заданном revokedAt", () => {
+    const defectiveConfig = {
+      ...seedConfig,
+      permissions: [
+        { ...seedConfig.permissions[0], revokedAt: "2026-03-01T06:00:00.000Z" },
+        ...seedConfig.permissions.slice(1),
+      ],
+    };
+    render(
+      <MantineProvider>
+        <PermissionsPanel
+          config={defectiveConfig}
+          onGrant={() => ({ kind: "granted" })}
+          onRevoke={() => ({ kind: "revoked" })}
+          onRemove={() => {}}
+          timeZone="Europe/Moscow"
+        />
+      </MantineProvider>,
+    );
+
+    expect(screen.queryByTestId("permission-revoke-p1")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("permission-revoked-term-p1")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("permission-term-p1")).not.toBeInTheDocument();
   });
 
   it("отзывает моментом из заполненного поля и показывает «Разрешение отозвано»", async () => {

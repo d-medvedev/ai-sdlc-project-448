@@ -171,92 +171,148 @@ describe("проверка файла импорта", () => {
   });
 });
 
-describe("интервалы в файле версии 2", () => {
-  const withInterval = (validFrom: unknown, validUntil: unknown) =>
-    parseWith((file) => {
-      file.permissions[0].validFrom = validFrom;
-      file.permissions[0].validUntil = validUntil;
+describe("интервалы в файлах версий 2 и 3", () => {
+  const versions = [2, 3] as const;
+
+  const intervalFile = (version: number, validFrom: unknown, validUntil: unknown) => {
+    const file = JSON.parse(exportConfig(seedConfig)) as Record<string, unknown>;
+    file.version = version;
+    file.permissions = [
+      { ...seedConfig.permissions[0], validFrom, validUntil },
+      ...seedConfig.permissions.slice(1),
+    ];
+    return JSON.stringify(file);
+  };
+
+  const intervalErrors = (version: number, validFrom: unknown, validUntil: unknown) =>
+    errorsOf(parseConfigFile(intervalFile(version, validFrom, validUntil)));
+
+  const temporaryPermission = (version: number, revokedAt?: string) =>
+    JSON.stringify({
+      version,
+      ...seedConfig,
+      permissions: [
+        {
+          ...seedConfig.permissions[2],
+          validFrom: "2026-12-01T06:00:00.000Z",
+          validUntil: "2026-12-01T15:00:00.000Z",
+          ...(revokedAt !== undefined ? { revokedAt } : {}),
+        },
+      ],
     });
 
-  it("принимает канонические границы и нормализует их к миллисекундам", () => {
-    const result = parseWith((file) => {
-      file.permissions[0].validFrom = "2026-12-01T06:00:00Z";
-      file.permissions[0].validUntil = "2026-12-01T15:00:00.000Z";
-    });
+  it("принимает временное разрешение без revokedAt в версиях 2 и 3", () => {
+    for (const version of versions) {
+      const result = parseConfigFile(temporaryPermission(version));
 
-    expect(result).toEqual({
-      ok: true,
-      config: {
-        ...seedConfig,
-        permissions: [
-          {
-            ...seedConfig.permissions[0],
-            validFrom: "2026-12-01T06:00:00.000Z",
-            validUntil: "2026-12-01T15:00:00.000Z",
-          },
-          ...seedConfig.permissions.slice(1),
-        ],
-      },
-    });
+      expect(result).toEqual({
+        ok: true,
+        config: {
+          ...seedConfig,
+          permissions: [
+            {
+              ...seedConfig.permissions[2],
+              validFrom: "2026-12-01T06:00:00.000Z",
+              validUntil: "2026-12-01T15:00:00.000Z",
+            },
+          ],
+        },
+      });
+    }
   });
 
-  it("отвергает одиночную границу", () => {
-    const result = parseWith((file) => {
-      file.permissions[0].validFrom = "2026-12-01T06:00:00.000Z";
-    });
+  it("принимает канонические границы и нормализует их к миллисекундам в версиях 2 и 3", () => {
+    for (const version of versions) {
+      const result = parseConfigFile(
+        intervalFile(version, "2026-12-01T06:00:00Z", "2026-12-01T15:00:00.000Z"),
+      );
 
-    expect(errorsOf(result)).toEqual([
-      "permissions[0]: нужны обе границы интервала validFrom и validUntil",
-    ]);
+      expect(result).toEqual({
+        ok: true,
+        config: {
+          ...seedConfig,
+          permissions: [
+            {
+              ...seedConfig.permissions[0],
+              validFrom: "2026-12-01T06:00:00.000Z",
+              validUntil: "2026-12-01T15:00:00.000Z",
+            },
+            ...seedConfig.permissions.slice(1),
+          ],
+        },
+      });
+    }
   });
 
-  it("отвергает null и пустую строку вместо границы", () => {
-    for (const value of [null, ""]) {
-      const result = withInterval("2026-12-01T06:00:00.000Z", value);
+  it("отвергает одиночную границу в версиях 2 и 3 (явно по версии, не по CONFIG_VERSION)", () => {
+    for (const version of versions) {
+      const result = parseConfigFile(intervalFile(version, "2026-12-01T06:00:00.000Z", undefined));
 
       expect(errorsOf(result)).toEqual([
-        "permissions[0]: поле validUntil должно быть моментом UTC",
+        "permissions[0]: нужны обе границы интервала validFrom и validUntil",
+      ]);
+      const file = JSON.parse(intervalFile(version, "2026-12-01T06:00:00.000Z", undefined));
+      expect(file.version).toBe(version);
+    }
+  });
+
+  it("отвергает null и пустую строку вместо границы в версиях 2 и 3", () => {
+    for (const version of versions) {
+      for (const value of [null, ""]) {
+        expect(intervalErrors(version, "2026-12-01T06:00:00.000Z", value)).toEqual([
+          "permissions[0]: поле validUntil должно быть моментом UTC",
+        ]);
+      }
+    }
+  });
+
+  it("отвергает строку без зоны в версиях 2 и 3", () => {
+    for (const version of versions) {
+      expect(intervalErrors(version, "2026-12-01T09:00", "2026-12-01T15:00:00.000Z")).toEqual([
+        "permissions[0]: поле validFrom должно быть моментом UTC",
       ]);
     }
   });
 
-  it("отвергает строку без зоны", () => {
-    const result = withInterval("2026-12-01T09:00", "2026-12-01T15:00:00.000Z");
-
-    expect(errorsOf(result)).toEqual(["permissions[0]: поле validFrom должно быть моментом UTC"]);
-  });
-
-  it("отвергает смещение вместо Z", () => {
-    const result = withInterval("2026-12-01T09:00:00+03:00", "2026-12-01T15:00:00.000Z");
-
-    expect(errorsOf(result)).toEqual(["permissions[0]: поле validFrom должно быть моментом UTC"]);
-  });
-
-  it("отвергает несуществующую календарную дату", () => {
-    const result = withInterval("2026-02-30T00:00:00.000Z", "2026-03-01T00:00:00.000Z");
-
-    expect(errorsOf(result)).toEqual(["permissions[0]: поле validFrom должно быть моментом UTC"]);
-  });
-
-  it("отвергает начало не раньше окончания", () => {
-    for (const validFrom of ["2026-12-01T15:00:00.000Z", "2026-12-01T16:00:00.000Z"]) {
-      const result = withInterval(validFrom, "2026-12-01T15:00:00.000Z");
-
-      expect(errorsOf(result)).toEqual([
-        "permissions[0]: начало интервала должно быть раньше окончания",
-      ]);
+  it("отвергает смещение вместо Z в версиях 2 и 3", () => {
+    for (const version of versions) {
+      expect(
+        intervalErrors(version, "2026-12-01T09:00:00+03:00", "2026-12-01T15:00:00.000Z"),
+      ).toEqual(["permissions[0]: поле validFrom должно быть моментом UTC"]);
     }
   });
 
-  it("не меняет сохранённую конфигурацию при ошибке интервала", () => {
+  it("отвергает несуществующую календарную дату в версиях 2 и 3", () => {
+    for (const version of versions) {
+      expect(
+        intervalErrors(version, "2026-02-30T00:00:00.000Z", "2026-03-01T00:00:00.000Z"),
+      ).toEqual(["permissions[0]: поле validFrom должно быть моментом UTC"]);
+    }
+  });
+
+  it("отвергает начало не раньше окончания в версиях 2 и 3", () => {
+    for (const version of versions) {
+      for (const validFrom of ["2026-12-01T15:00:00.000Z", "2026-12-01T16:00:00.000Z"]) {
+        expect(intervalErrors(version, validFrom, "2026-12-01T15:00:00.000Z")).toEqual([
+          "permissions[0]: начало интервала должно быть раньше окончания",
+        ]);
+      }
+    }
+  });
+
+  it("не меняет сохранённую конфигурацию при ошибке интервала в версиях 2 и 3", () => {
     const key = "access-policy-simulator:config";
     const saved = exportConfig(seedConfig);
     localStorage.setItem(key, saved);
 
-    const result = withInterval("2026-12-01T09:00", "2026-12-01T15:00:00.000Z");
+    for (const version of versions) {
+      const result = parseConfigFile(
+        intervalFile(version, "2026-12-01T09:00", "2026-12-01T15:00:00.000Z"),
+      );
 
-    expect(result.ok).toBe(false);
-    expect(localStorage.getItem(key)).toBe(saved);
+      expect(result.ok).toBe(false);
+      expect(localStorage.getItem(key)).toBe(saved);
+    }
   });
 });
 
