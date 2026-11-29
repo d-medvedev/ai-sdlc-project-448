@@ -19,3 +19,17 @@ export const formatPermissionTerm = (permission: Permission, timeZone: string): 
   const end = formatUtcInstant(new Date(until), timeZone);
   return `${start.date}, ${start.time} ${start.offset} — ${end.date}, ${end.time} ${end.offset} (${timeZone})`;
 };
+
+/** Момент досрочного отзыва для панели разрешений; без отзыва или у постоянного — `null`. */
+export const formatRevokedTerm = (permission: Permission, timeZone: string): string | null => {
+  const { revokedAt } = permission;
+  if (revokedAt === undefined) {
+    return null;
+  }
+  const milliseconds = Date.parse(revokedAt);
+  if (!Number.isFinite(milliseconds)) {
+    return null;
+  }
+  const { date, time, offset } = formatUtcInstant(new Date(milliseconds), timeZone);
+  return `${date}, ${time} ${offset} (${timeZone})`;
+};

@@ -58,4 +58,24 @@ describe("хранение конфигурации в браузере", () => 
 
     expect(loadConfig(storage)).toEqual(seedConfig);
   });
+
+  it("загружает сохранённую конфигурацию версии 2 с временными разрешениями без отзыва", () => {
+    const version2 = {
+      version: 2,
+      ...seedConfig,
+      permissions: [
+        {
+          ...seedConfig.permissions[2],
+          validFrom: "2026-12-01T06:00:00.000Z",
+          validUntil: "2026-12-01T15:00:00.000Z",
+        },
+      ],
+    };
+    storage.setItem(STORAGE_KEY, JSON.stringify(version2));
+
+    expect(loadConfig(storage)).toEqual({
+      ...seedConfig,
+      permissions: [version2.permissions[0]],
+    });
+  });
 });

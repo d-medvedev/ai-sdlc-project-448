@@ -18,8 +18,8 @@ describe("экспорт и импорт конфигурации", () => {
     expect(Number.isInteger(file.version)).toBe(true);
   });
 
-  it("пишет версию 2", () => {
-    expect(JSON.parse(exportConfig(seedConfig)).version).toBe(2);
+  it("пишет версию 3", () => {
+    expect(JSON.parse(exportConfig(seedConfig)).version).toBe(3);
   });
 
   it("сохраняет моменты временного разрешения при экспорте и импорте", () => {
@@ -257,5 +257,154 @@ describe("интервалы в файле версии 2", () => {
 
     expect(result.ok).toBe(false);
     expect(localStorage.getItem(key)).toBe(saved);
+  });
+});
+
+describe("отзыв в файле конфигурации", () => {
+  const revokedFile = (
+    version: number,
+    permission: (base: Record<string, unknown>) => Record<string, unknown>,
+  ) => {
+    const file = JSON.parse(exportConfig(seedConfig)) as Record<string, unknown>;
+    file.version = version;
+    file.permissions = (file.permissions as Record<string, unknown>[]).map((item, index) =>
+      index === 2
+        ? permission(
+            version < 2
+              ? { ...item }
+              : {
+                  ...item,
+                  validFrom: "2026-12-01T06:00:00.000Z",
+                  validUntil: "2026-12-01T15:00:00.000Z",
+                },
+          )
+        : item,
+    );
+    return JSON.stringify(file);
+  };
+
+  it("принимает файлы версий 1, 2 и 3", () => {
+    for (const version of [1, 2, 3]) {
+      expect(parseConfigFile(JSON.stringify({ version, ...seedConfig }))).toEqual({
+        ok: true,
+        config: seedConfig,
+      });
+    }
+  });
+
+  it("отвергает собственный ключ revokedAt в файле версии 1", () => {
+    const result = parseConfigFile(
+      revokedFile(1, (base) => ({ ...base, revokedAt: "2026-03-01T06:00:00.000Z" })),
+    );
+
+    expect(errorsOf(result)).toEqual([
+      "permissions[2]: поле revokedAt не поддерживается в версии 1",
+    ]);
+  });
+
+  it("отвергает собственный ключ revokedAt в файле версии 2", () => {
+    const result = parseConfigFile(
+      revokedFile(2, (base) => ({ ...base, revokedAt: "2026-03-01T06:00:00.000Z" })),
+    );
+
+    expect(errorsOf(result)).toEqual([
+      "permissions[2]: поле revokedAt не поддерживается в версии 2",
+    ]);
+  });
+
+  it("отвергает revokedAt у постоянного разрешения в версии 3", () => {
+    const file = JSON.parse(exportConfig(seedConfig)) as Record<string, unknown>;
+    file.version = 3;
+    file.permissions = (file.permissions as Record<string, unknown>[]).map((item, index) =>
+      index === 0 ? { ...item, revokedAt: "2026-03-01T06:00:00.000Z" } : item,
+    );
+    const result = parseConfigFile(JSON.stringify(file));
+
+    expect(errorsOf(result)).toEqual([
+      "permissions[0]: поле revokedAt не поддерживается у постоянного разрешения",
+    ]);
+  });
+
+  it("принимает revokedAt раньше начала интервала — положение не проверяется", () => {
+    const result = parseConfigFile(
+      revokedFile(3, (base) => ({ ...base, revokedAt: "2026-11-01T00:00:00.000Z" })),
+    );
+
+    expect(result).toEqual({
+      ok: true,
+      config: {
+        ...seedConfig,
+        permissions: seedConfig.permissions.map((permission, index) =>
+          index === 2
+            ? {
+                ...permission,
+                validFrom: "2026-12-01T06:00:00.000Z",
+                validUntil: "2026-12-01T15:00:00.000Z",
+                revokedAt: "2026-11-01T00:00:00.000Z",
+              }
+            : permission,
+        ),
+      },
+    });
+  });
+
+  it("требует канонический UTC-момент для revokedAt", () => {
+    for (const [value, field] of [
+      ["2026-03-01T09:00", "revokedAt"],
+      ["2026-03-01T09:00:00+03:00", "revokedAt"],
+      ["2026-02-30T00:00:00.000Z", "revokedAt"],
+    ] as const) {
+      const result = parseConfigFile(revokedFile(3, (base) => ({ ...base, revokedAt: value })));
+
+      expect(errorsOf(result)).toEqual([`permissions[2]: поле ${field} должно быть моментом UTC`]);
+    }
+  });
+
+  it("нормализует revokedAt к миллисекундам", () => {
+    const result = parseConfigFile(
+      revokedFile(3, (base) => ({ ...base, revokedAt: "2026-03-01T06:00:00Z" })),
+    );
+
+    expect(result).toEqual({
+      ok: true,
+      config: {
+        ...seedConfig,
+        permissions: seedConfig.permissions.map((permission, index) =>
+          index === 2
+            ? {
+                ...permission,
+                validFrom: "2026-12-01T06:00:00.000Z",
+                validUntil: "2026-12-01T15:00:00.000Z",
+                revokedAt: "2026-03-01T06:00:00.000Z",
+              }
+            : permission,
+        ),
+      },
+    });
+  });
+
+  it("круговая проверка версии 3 с отозванным разрешением сохраняет момент", () => {
+    const config = {
+      ...seedConfig,
+      permissions: [
+        {
+          ...seedConfig.permissions[2],
+          validFrom: "2026-12-01T06:00:00.000Z",
+          validUntil: "2026-12-01T15:00:00.000Z",
+          revokedAt: "2026-03-01T06:00:00.000Z",
+        },
+      ],
+    };
+
+    expect(parseConfigFile(exportConfig(config))).toEqual({ ok: true, config });
+  });
+
+  it("экспорт без отозванных не содержит поля revokedAt ни в одной записи", () => {
+    const file = JSON.parse(exportConfig(seedConfig)) as Record<string, unknown>;
+
+    expect(file.version).toBe(3);
+    for (const permission of file.permissions as Record<string, unknown>[]) {
+      expect(Object.hasOwn(permission, "revokedAt")).toBe(false);
+    }
   });
 });

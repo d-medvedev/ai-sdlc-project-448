@@ -14,6 +14,8 @@ export type Permission = {
   validFrom?: string;
   /** Окончание интервала в UTC; не включается. Отсутствие обеих границ — постоянное разрешение. */
   validUntil?: string;
+  /** Момент досрочного отзыва в каноническом UTC; не включается в действие разрешения. */
+  revokedAt?: string;
 };
 
 export type Config = {

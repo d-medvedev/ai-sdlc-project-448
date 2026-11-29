@@ -19,22 +19,32 @@ const momentOf = (value: string): number | null => {
 };
 
 // Постоянное разрешение — только отсутствие обеих границ. Неполный или испорченный интервал
-// неактивен: дефект данных не должен превращаться в бессрочный доступ.
+// неактивен: дефект данных не должен превращаться в бессрочный доступ. Отзыв действует с
+// момента включительно (at >= revokedAt → нет доступа); неразбираемый revokedAt и revokedAt у
+// постоянного (дефект) — неактивно.
 const isActive = (permission: Permission, at: Date): boolean => {
-  const { validFrom, validUntil } = permission;
+  const { validFrom, validUntil, revokedAt } = permission;
+  const moment = at.getTime();
+
   if (validFrom === undefined && validUntil === undefined) {
-    return true;
+    return revokedAt === undefined;
   }
   if (validFrom === undefined || validUntil === undefined) {
     return false;
   }
   const from = momentOf(validFrom);
   const until = momentOf(validUntil);
-  if (from === null || until === null) {
+  if (from === null || until === null || from >= until) {
     return false;
   }
-  const moment = at.getTime();
-  return from <= moment && moment < until;
+  if (revokedAt === undefined) {
+    return from <= moment && moment < until;
+  }
+  const revoked = momentOf(revokedAt);
+  if (revoked === null) {
+    return false;
+  }
+  return from <= moment && moment < until && moment < revoked;
 };
 
 export const calculateAccess = (config: Config, query: AccessQuery): AccessResult => {

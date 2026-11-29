@@ -1,10 +1,24 @@
 import { describe, expect, it } from "vitest";
 import { calculateAccess } from "../domain/access";
-import { addPermission, removePermission } from "./permissions";
+import { addPermission, applyRevoke, removePermission } from "./permissions";
 import { seedConfig } from "./seed";
 
 const accessOf = (config: typeof seedConfig, userId: string, serviceId: string) =>
   calculateAccess(config, { userId, serviceId, at: new Date("2026-01-01T00:00:00Z") });
+
+const temporaryConfig = (revokedAt: string | undefined) => ({
+  ...seedConfig,
+  permissions: seedConfig.permissions.map((permission, index) =>
+    index === 2
+      ? {
+          ...permission,
+          validFrom: "2026-12-01T06:00:00.000Z",
+          validUntil: "2026-12-01T15:00:00.000Z",
+          revokedAt,
+        }
+      : permission,
+  ),
+});
 
 describe("добавление разрешения", () => {
   it("добавляет постоянное разрешение пользователю и не трогает остальные", () => {
@@ -119,5 +133,55 @@ describe("отзыв разрешения", () => {
 
   it("не меняет конфигурацию при неизвестном идентификаторе", () => {
     expect(removePermission(seedConfig, "missing")).toEqual(seedConfig);
+  });
+});
+
+describe("отзыв разрешения", () => {
+  it("пишет первый момент отзыва и не трогает другие записи и списки", () => {
+    const next = applyRevoke(temporaryConfig(undefined), "p3", "2026-03-01T06:00:00.000Z");
+    const index = next.permissions.findIndex(({ id }) => id === "p3");
+
+    expect(next.permissions[index].revokedAt).toBe("2026-03-01T06:00:00.000Z");
+    expect(next.permissions.filter(({ id }) => id !== "p3")).toEqual(
+      seedConfig.permissions.filter(({ id }) => id !== "p3"),
+    );
+    expect(next.users).toEqual(seedConfig.users);
+    expect(next.groups).toEqual(seedConfig.groups);
+    expect(next.services).toEqual(seedConfig.services);
+  });
+
+  it("не перезаписывает первый момент отзыва при повторном вызове", () => {
+    const first = applyRevoke(temporaryConfig(undefined), "p3", "2026-03-01T06:00:00.000Z");
+    const second = applyRevoke(first, "p3", "2026-03-01T09:00:00.000Z");
+    const index = first.permissions.findIndex(({ id }) => id === "p3");
+
+    expect(second).toEqual(first);
+    expect(second.permissions[index].revokedAt).toBe("2026-03-01T06:00:00.000Z");
+  });
+
+  it("не меняет конфигурацию при неизвестном идентификаторе", () => {
+    expect(applyRevoke(temporaryConfig(undefined), "missing", "2026-03-01T06:00:00.000Z")).toEqual(
+      temporaryConfig(undefined),
+    );
+  });
+
+  it("отозванное разрешение остаётся дубликатом при повторной выдаче", () => {
+    const revoked = temporaryConfig("2026-03-01T06:00:00.000Z");
+    const added = addPermission(revoked, { type: "user", id: "boris" }, "repository", {
+      validFrom: "2026-12-01T06:00:00.000Z",
+      validUntil: "2026-12-01T15:00:00.000Z",
+    });
+
+    expect(added).toEqual(revoked);
+  });
+
+  it("выдача новым интервалом после отзыва создаёт отдельную запись", () => {
+    const revoked = temporaryConfig("2026-03-01T06:00:00.000Z");
+    const next = addPermission(revoked, { type: "user", id: "boris" }, "repository", {
+      validFrom: "2026-12-02T06:00:00.000Z",
+      validUntil: "2026-12-02T15:00:00.000Z",
+    });
+
+    expect(next.permissions).toHaveLength(revoked.permissions.length + 1);
   });
 });

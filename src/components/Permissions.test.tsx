@@ -2,9 +2,10 @@ import { MantineProvider } from "@mantine/core";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import { exportConfig } from "../app/config-file";
+import { exportConfig, parseConfigFile } from "../app/config-file";
 import { seedConfig } from "../app/seed";
 import { STORAGE_KEY } from "../app/storage";
+import type { Config } from "../app";
 import { App } from "./App";
 
 const renderApp = (timeZone?: string) =>
@@ -24,6 +25,23 @@ const upload = async (text: string) => {
   const file = new File([text], "config.json", { type: "application/json" });
   await userEvent.setup().upload(screen.getByTestId("import-input"), file);
 };
+
+const configFile = (version: number, permissions: Config["permissions"]): string =>
+  JSON.stringify({ version, ...seedConfig, permissions });
+
+const temporaryPermission = (
+  id: string,
+  subject: Config["permissions"][number]["subject"],
+  serviceId: string,
+  revokedAt?: string,
+): Config["permissions"][number] => ({
+  id,
+  subject,
+  serviceId,
+  validFrom: "2026-12-01T06:00:00.000Z",
+  validUntil: "2026-12-01T15:00:00.000Z",
+  ...(revokedAt !== undefined ? { revokedAt } : {}),
+});
 
 describe("отображение срока действия", () => {
   const timedConfig = {
@@ -160,6 +178,227 @@ describe("импорт конфигурации", () => {
       });
       expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
     }
+  });
+
+  it("принимает файл версии 2 с временными разрешениями без отзыва: кнопки у временных есть, у постоянных нет", async () => {
+    renderApp("Europe/Moscow");
+    await upload(
+      configFile(2, [
+        temporaryPermission("p3", { type: "user", id: "boris" }, "repository"),
+        seedConfig.permissions[0],
+      ]),
+    );
+    await screen.findByTestId("import-status");
+
+    expect(screen.getByTestId("permission-revoke-p3")).toBeInTheDocument();
+    expect(screen.queryByTestId("permission-revoke-p1")).not.toBeInTheDocument();
+    expect(screen.getByTestId("permission-remove-p3")).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("evaluation-time"), {
+      target: { value: "2026-12-01T10:00" },
+    });
+    await pickAccess("Борис Каримов", "Репозиторий");
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+  });
+
+  it("принимает файл версии 3 с отозванным разрешением: термин виден, кнопки отзыва нет", async () => {
+    renderApp("Europe/Moscow");
+    await upload(
+      configFile(3, [
+        temporaryPermission(
+          "p3",
+          { type: "user", id: "boris" },
+          "repository",
+          "2026-03-01T06:00:00.000Z",
+        ),
+      ]),
+    );
+    await screen.findByTestId("import-status");
+
+    expect(screen.getByTestId("permission-revoked-term-p3")).toHaveTextContent(
+      "01.03.2026, 09:00 UTC+03:00 (Europe/Moscow)",
+    );
+    expect(screen.queryByTestId("permission-revoke-p3")).not.toBeInTheDocument();
+    await pickAccess("Борис Каримов", "Репозиторий");
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+  });
+
+  it("отвергает файл версии 2 с собственным ключом revokedAt целиком", async () => {
+    renderApp();
+    const file = JSON.parse(
+      configFile(2, [temporaryPermission("p3", { type: "user", id: "boris" }, "repository")]),
+    );
+    file.permissions[0].revokedAt = "2026-03-01T06:00:00.000Z";
+    await upload(JSON.stringify(file));
+
+    expect(await screen.findByTestId("import-error")).toHaveTextContent(
+      "permissions[0]: поле revokedAt не поддерживается в версии 2",
+    );
+    expect(screen.getAllByTestId(/^permission-item-/)).toHaveLength(seedConfig.permissions.length);
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+  });
+
+  it("отвергает файл версии 3 с revokedAt у постоянного разрешения целиком", async () => {
+    renderApp();
+    const file = JSON.parse(configFile(3, [seedConfig.permissions[0]]));
+    file.permissions[0].revokedAt = "2026-03-01T06:00:00.000Z";
+    await upload(JSON.stringify(file));
+
+    expect(await screen.findByTestId("import-error")).toHaveTextContent(
+      "permissions[0]: поле revokedAt не поддерживается у постоянного разрешения",
+    );
+    expect(screen.getAllByTestId(/^permission-item-/)).toHaveLength(seedConfig.permissions.length);
+  });
+});
+
+describe("отзыв временного разрешения в интерфейсе", () => {
+  const revokeConfig = {
+    ...seedConfig,
+    permissions: [
+      temporaryPermission("p3", { type: "user", id: "boris" }, "repository"),
+      seedConfig.permissions[0],
+      seedConfig.permissions[1],
+    ],
+  };
+
+  it("показывает кнопку отзыва у временного и не показывает у постоянного", () => {
+    localStorage.setItem(STORAGE_KEY, exportConfig(revokeConfig));
+    renderApp("Europe/Moscow");
+
+    expect(screen.getByTestId("permission-revoke-p3")).toBeInTheDocument();
+    expect(screen.queryByTestId("permission-revoke-p1")).not.toBeInTheDocument();
+    expect(screen.getByTestId("permission-remove-p3")).toBeInTheDocument();
+  });
+
+  it("оставляет ровно одно пустое поле момента отзыва", () => {
+    localStorage.setItem(STORAGE_KEY, exportConfig(revokeConfig));
+    renderApp("Europe/Moscow");
+
+    const fields = screen.getAllByTestId("permission-revoked-at");
+    expect(fields).toHaveLength(1);
+    expect(fields[0]).toHaveAttribute("type", "datetime-local");
+    expect(fields[0]).toHaveValue("");
+  });
+
+  it("отзывает моментом из заполненного поля и показывает «Разрешение отозвано»", async () => {
+    localStorage.setItem(STORAGE_KEY, exportConfig(revokeConfig));
+    renderApp("Europe/Moscow");
+    const events = userEvent.setup();
+    await events.type(screen.getByTestId("permission-revoked-at"), "2026-03-01T09:00");
+    await events.click(screen.getByTestId("permission-revoke-p3"));
+
+    expect(screen.getByTestId("permission-message")).toHaveTextContent("Разрешение отозвано");
+    expect(screen.getByTestId("permission-item-p3")).toBeInTheDocument();
+    expect(screen.queryByTestId("permission-revoke-p3")).not.toBeInTheDocument();
+    const parsed = parseConfigFile(localStorage.getItem(STORAGE_KEY) ?? "");
+    expect(parsed).toEqual({ ok: true, config: expect.any(Object) });
+    const revokedPermission = (parsed as { ok: true; config: Config }).config.permissions.find(
+      ({ id }) => id === "p3",
+    );
+    expect(revokedPermission?.revokedAt).toBe("2026-03-01T06:00:00.000Z");
+  });
+
+  it("после отзыва показывает термин отзыва и закрывает доступ с момента отзыва", async () => {
+    localStorage.setItem(
+      STORAGE_KEY,
+      exportConfig({
+        ...revokeConfig,
+        permissions: revokeConfig.permissions.map((permission) =>
+          permission.id === "p3"
+            ? { ...permission, revokedAt: "2026-03-01T06:00:00.000Z" }
+            : permission,
+        ),
+      }),
+    );
+    renderApp("Europe/Moscow");
+
+    expect(screen.getByTestId("permission-revoked-term-p3")).toHaveTextContent(
+      "01.03.2026, 09:00 UTC+03:00 (Europe/Moscow)",
+    );
+    expect(screen.queryByTestId("permission-revoke-p3")).not.toBeInTheDocument();
+    expect(screen.getByTestId("permission-term-p3")).toBeInTheDocument();
+    await pickAccess("Борис Каримов", "Репозиторий");
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+    expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+  });
+
+  it("пустое поле при пустом evaluation-time даёт «Укажите момент расчёта» и не меняет конфигурацию", async () => {
+    localStorage.setItem(STORAGE_KEY, exportConfig(revokeConfig));
+    renderApp("Europe/Moscow");
+    const events = userEvent.setup();
+    await events.click(screen.getByTestId("evaluation-time"));
+    await events.clear(screen.getByTestId("evaluation-time"));
+    const before = localStorage.getItem(STORAGE_KEY);
+
+    await events.click(screen.getByTestId("permission-revoke-p3"));
+
+    expect(screen.getByTestId("permission-message")).toHaveTextContent("Укажите момент расчёта");
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(before);
+    expect(screen.getAllByTestId(/^permission-item-/)).toHaveLength(
+      revokeConfig.permissions.length,
+    );
+  });
+
+  it("повторный отзыв через интерфейс невозможен: кнопки у отозванного нет", async () => {
+    localStorage.setItem(
+      STORAGE_KEY,
+      exportConfig({
+        ...revokeConfig,
+        permissions: revokeConfig.permissions.map((permission) =>
+          permission.id === "p3"
+            ? { ...permission, revokedAt: "2026-03-01T06:00:00.000Z" }
+            : permission,
+        ),
+      }),
+    );
+    renderApp("Europe/Moscow");
+
+    expect(screen.queryByTestId("permission-revoke-p3")).not.toBeInTheDocument();
+  });
+
+  it("пишет момент, переданный в поле, и не сбрасывает поле после отзыва", async () => {
+    localStorage.setItem(STORAGE_KEY, exportConfig(revokeConfig));
+    renderApp("Europe/Moscow");
+    const events = userEvent.setup();
+    await events.type(screen.getByTestId("permission-revoked-at"), "2026-03-01T10:00");
+    await events.click(screen.getByTestId("permission-revoke-p3"));
+
+    expect(screen.getByTestId("permission-revoked-at")).toHaveValue("2026-03-01T10:00");
+    const parsed = parseConfigFile(localStorage.getItem(STORAGE_KEY) ?? "");
+    expect(parsed).toEqual({ ok: true, config: expect.any(Object) });
+    const storedPermission = (parsed as { ok: true; config: Config }).config.permissions.find(
+      ({ id }) => id === "p3",
+    );
+    expect(storedPermission?.revokedAt).toBe("2026-03-01T07:00:00.000Z");
+  });
+});
+
+describe("экспорт конфигурации с отзывом", () => {
+  it("экспорт без отозванных не содержит поля revokedAt, версия файла 3", () => {
+    const file = JSON.parse(exportConfig(seedConfig));
+
+    expect(file.version).toBe(3);
+    for (const permission of file.permissions) {
+      expect(Object.hasOwn(permission, "revokedAt")).toBe(false);
+    }
+  });
+
+  it("экспорт с отозванным разрешением содержит канонический момент", () => {
+    const config = {
+      ...seedConfig,
+      permissions: [
+        temporaryPermission(
+          "p3",
+          { type: "user", id: "boris" },
+          "repository",
+          "2026-03-01T06:00:00.000Z",
+        ),
+      ],
+    };
+    const file = JSON.parse(exportConfig(config));
+
+    expect(file.version).toBe(3);
+    expect(file.permissions[0].revokedAt).toBe("2026-03-01T06:00:00.000Z");
+    expect(parseConfigFile(exportConfig(config))).toEqual({ ok: true, config });
   });
 });
 

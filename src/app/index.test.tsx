@@ -190,3 +190,147 @@ describe("выдача разрешения с интервалом", () => {
     });
   });
 });
+
+describe("отзыв временного разрешения", () => {
+  const grantTemporary = (result: { current: ReturnType<typeof useSimulator> }) => {
+    act(() => {
+      result.current.grantPermission(
+        { type: "user", id: "vera" },
+        "ledger",
+        "2026-12-01T09:00",
+        "2026-12-01T18:00",
+      );
+    });
+    const permissionId = result.current.config.permissions.at(-1)?.id;
+    return permissionId ?? "";
+  };
+
+  it("отзывает пустым полем моментом из evaluation-time", () => {
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+    act(() => result.current.setEvaluationTime("2026-03-01T09:00"));
+    const permissionId = grantTemporary(result);
+
+    let revokeResult: unknown;
+    act(() => {
+      revokeResult = result.current.revokePermission(permissionId, "");
+    });
+
+    expect(revokeResult).toEqual({ kind: "revoked" });
+    const permission = result.current.config.permissions.find(({ id }) => id === permissionId);
+    expect(permission?.revokedAt).toBe("2026-03-01T06:00:00.000Z");
+  });
+
+  it("отзывает моментом из заполненного поля отзыва", () => {
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+    const permissionId = grantTemporary(result);
+
+    act(() => {
+      result.current.revokePermission(permissionId, "2026-03-01T10:00");
+    });
+
+    const permission = result.current.config.permissions.find(({ id }) => id === permissionId);
+    expect(permission?.revokedAt).toBe("2026-03-01T07:00:00.000Z");
+  });
+
+  it("повторный отзыв возвращает already-revoked и не перезаписывает момент", () => {
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+    const permissionId = grantTemporary(result);
+    act(() => {
+      result.current.revokePermission(permissionId, "2026-03-01T10:00");
+    });
+    const first = result.current.config.permissions.find(
+      ({ id }) => id === permissionId,
+    )?.revokedAt;
+
+    let repeatValid: unknown;
+    let repeatInvalid: unknown;
+    act(() => {
+      repeatValid = result.current.revokePermission(permissionId, "2026-03-01T12:00");
+    });
+    act(() => {
+      repeatInvalid = result.current.revokePermission(permissionId, "not-a-date");
+    });
+
+    expect(repeatValid).toEqual({ kind: "already-revoked" });
+    expect(repeatInvalid).toEqual({ kind: "already-revoked" });
+    expect(result.current.config.permissions.find(({ id }) => id === permissionId)?.revokedAt).toBe(
+      first,
+    );
+  });
+
+  it("пустое поле при пустом evaluation-time возвращает ошибку момента", () => {
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+    const permissionId = grantTemporary(result);
+    act(() => result.current.setEvaluationTime(""));
+    const before = result.current.config;
+
+    let revokeResult: unknown;
+    act(() => {
+      revokeResult = result.current.revokePermission(permissionId, "");
+    });
+
+    expect(revokeResult).toEqual({ kind: "invalid", message: "Укажите момент расчёта" });
+    expect(result.current.config).toEqual(before);
+  });
+
+  it("сообщает о несуществующем и неоднозначном местном времени поля отзыва", () => {
+    const { result } = renderHook(() => useSimulator("Europe/Berlin"));
+    const permissionId = grantTemporary(result);
+
+    let nonexistent: unknown;
+    let ambiguous: unknown;
+    act(() => {
+      nonexistent = result.current.revokePermission(permissionId, "2026-03-29T02:30");
+    });
+    act(() => {
+      ambiguous = result.current.revokePermission(permissionId, "2026-10-25T02:30");
+    });
+
+    expect(nonexistent).toEqual({ kind: "invalid", message: "Такого времени не существует" });
+    expect(ambiguous).toEqual({ kind: "invalid", message: "Это время неоднозначно" });
+  });
+
+  it("отказывает, когда разрешение не найдено", () => {
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+    const before = result.current.config;
+
+    let revokeResult: unknown;
+    act(() => {
+      revokeResult = result.current.revokePermission("missing", "");
+    });
+
+    expect(revokeResult).toEqual({ kind: "not-found", message: "Разрешение не найдено" });
+    expect(result.current.config).toEqual(before);
+  });
+
+  it("отказывает постоянному разрешению", () => {
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+    const before = result.current.config;
+
+    let revokeResult: unknown;
+    act(() => {
+      revokeResult = result.current.revokePermission("p1", "2026-03-01T10:00");
+    });
+
+    expect(revokeResult).toEqual({
+      kind: "invalid",
+      message: "Отозвать можно только временное разрешение",
+    });
+    expect(result.current.config).toEqual(before);
+  });
+
+  it("не разбирает момент, если разрешение уже отозвано", () => {
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+    const permissionId = grantTemporary(result);
+    act(() => {
+      result.current.revokePermission(permissionId, "2026-03-01T10:00");
+    });
+
+    let revokeResult: unknown;
+    act(() => {
+      revokeResult = result.current.revokePermission(permissionId, "");
+    });
+
+    expect(revokeResult).toEqual({ kind: "already-revoked" });
+  });
+});
