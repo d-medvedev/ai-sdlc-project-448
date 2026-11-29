@@ -26,7 +26,7 @@
 
 #### Scenario: Изменение момента меняет ответ
 
-- **WHEN** у Бориса есть постоянное и временное разрешение на «Репозиторий», момент внутри интервала показывает «Доступ есть», затем администратор ставит момент после окончания
+- **WHEN** у Бориса есть только временное разрешение на «Репозиторий», момент внутри интервала показывает «Доступ есть», затем администратор ставит момент после окончания
 - **THEN** `access-result` показывает «Доступа нет», а `access-sources` отсутствует
 
 #### Scenario: Момент переживает смену выбора
@@ -158,9 +158,24 @@
 
 ### Requirement: Стабильные атрибуты data-testid
 
-Экран MUST сохранять `data-testid` `user-select`, `service-select`, `access-result`, `access-sources`, `group-filter`, `permission-subject-select`, `permission-service-select`, `permission-add`, `permission-message` и `import-status`, а новым элементам SHALL дать `evaluation-time`, `permission-starts-at` и `permission-expires-at`.
+Экран MUST сохранять `data-testid` `user-select`, `service-select`, `access-result`, `access-sources`, `group-filter`, `permission-subject-select`, `permission-service-select`, `permission-add`, `permission-message` и `import-status`, а новым элементам SHALL дать `evaluation-time`, `permission-starts-at` и `permission-expires-at`. Условные элементы MUST сохранять идентификатор, когда отображаются.
 
-#### Scenario: Идентификаторы доступны
+#### Scenario: Постоянные идентификаторы доступны при открытии
 
 - **WHEN** экран отрисован
-- **THEN** в документе есть элементы со всеми перечисленными `data-testid`, включая `evaluation-time`, `permission-starts-at` и `permission-expires-at`
+- **THEN** в документе есть `group-filter`, `user-select`, `service-select`, `access-result`, `evaluation-time`, `permission-subject-select`, `permission-service-select`, `permission-starts-at`, `permission-expires-at` и `permission-add`
+
+#### Scenario: Источники доступа сохраняют идентификатор
+
+- **WHEN** выбран сотрудник с доступом и сервис
+- **THEN** у списка источников есть `data-testid="access-sources"`
+
+#### Scenario: Сообщение формы сохраняет идентификатор
+
+- **WHEN** разрешение выдано
+- **THEN** у сообщения есть `data-testid="permission-message"`
+
+#### Scenario: Статус импорта сохраняет идентификатор
+
+- **WHEN** файл конфигурации успешно импортирован
+- **THEN** у статуса есть `data-testid="import-status"`
