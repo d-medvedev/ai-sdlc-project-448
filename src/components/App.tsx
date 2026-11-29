@@ -1,6 +1,6 @@
 import { Container, List, NativeSelect, Paper, Stack, Text, Title } from "@mantine/core";
 import { useState } from "react";
-import { useSimulator } from "../app";
+import { filterUsersByGroup, resolveSelectedUser, useSimulator } from "../app";
 import type { AccessSource, Config } from "../app";
 import { ConfigTransfer } from "./ConfigTransfer";
 import { PermissionsPanel } from "./PermissionsPanel";
@@ -17,6 +17,7 @@ export const App = () => {
   const { config, checkAccess, grantPermission, revokePermission, exportJson, importJson } =
     useSimulator();
   const [userId, setUserId] = useState("");
+  const [groupId, setGroupId] = useState("");
   const [serviceId, setServiceId] = useState("");
 
   const result = userId && serviceId ? checkAccess(userId, serviceId) : null;
@@ -26,13 +27,30 @@ export const App = () => {
       <Stack gap="md">
         <Title order={1}>Симулятор политик доступа</Title>
         <NativeSelect
+          label="Группа"
+          data-testid="group-filter"
+          value={groupId}
+          onChange={(event) => {
+            const nextGroupId = event.currentTarget.value;
+            setGroupId(nextGroupId);
+            setUserId(resolveSelectedUser(config.users, nextGroupId, userId));
+          }}
+          data={[
+            { value: "", label: "Все группы" },
+            ...config.groups.map((group) => ({ value: group.id, label: group.name })),
+          ]}
+        />
+        <NativeSelect
           label="Сотрудник"
           data-testid="user-select"
           value={userId}
           onChange={(event) => setUserId(event.currentTarget.value)}
           data={[
             { value: "", label: "Не выбран" },
-            ...config.users.map((user) => ({ value: user.id, label: user.name })),
+            ...filterUsersByGroup(config.users, groupId).map((user) => ({
+              value: user.id,
+              label: user.name,
+            })),
           ]}
         />
         <NativeSelect
