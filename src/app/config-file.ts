@@ -2,17 +2,21 @@ import type { Config, Group, Permission, Service, User } from "../domain/model";
 
 // Формат файла конфигурации (JSON, одинаковый для экспорта, импорта и хранения в браузере):
 //   {
-//     "version": 1,                                   целое число
+//     "version": 2,                                   целое число, поддерживаются 1 и 2
 //     "users": [{ "id", "name", "groupIds": [groupId] }],
 //     "groups": [{ "id", "name" }],
 //     "services": [{ "id", "name" }],
-//     "permissions": [{ "id", "subject": { "type": "user" | "group", "id" }, "serviceId" }]
+//     "permissions": [{
+//       "id", "subject": { "type": "user" | "group", "id" }, "serviceId",
+//       "validFrom"?: UTC, "validUntil"?: UTC               обе границы или ни одной
+//     }]
 //   }
 // Идентификаторы внутри списка уникальны. Разрешения и участие в группах ссылаются на
 // существующие записи, иначе файл отвергается целиком. Неизвестные поля игнорируются: новые
 // поля добавляются как необязательные, версия растёт только при несовместимой правке.
+// Файл версии 1 не знает интервалов: собственные ключи validFrom и validUntil в нём — ошибка.
 
-export const CONFIG_VERSION = 1;
+export const CONFIG_VERSION = 2;
 
 export type ParseResult = { ok: true; config: Config } | { ok: false; errors: string[] };
 
@@ -86,7 +90,36 @@ const readUser = (item: Json, where: string, errors: string[]): User => {
   };
 };
 
-const readPermission = (item: Json, where: string, errors: string[]): Permission | null => {
+const UTC_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/;
+
+/** Каноническая граница интервала: `YYYY-MM-DDTHH:mm:ss[.sss]Z` с существующей датой. */
+const readUtcInstant = (
+  value: unknown,
+  where: string,
+  field: string,
+  errors: string[],
+): string | null => {
+  const message = `${where}: поле ${field} должно быть моментом UTC`;
+  if (typeof value !== "string" || !UTC_PATTERN.test(value)) {
+    errors.push(message);
+    return null;
+  }
+  const normalized = value.includes(".") ? value : value.replace(/Z$/, ".000Z");
+  const milliseconds = Date.parse(value);
+  // Круговая сверка отсекает 2026-02-30 и 25:00, которые Date.parse молча принимает.
+  if (!Number.isFinite(milliseconds) || new Date(milliseconds).toISOString() !== normalized) {
+    errors.push(message);
+    return null;
+  }
+  return normalized;
+};
+
+const readPermission = (
+  item: Json,
+  where: string,
+  errors: string[],
+  version: number,
+): Permission | null => {
   const { subject } = item;
   if (!isObject(subject)) {
     errors.push(`${where}: поле subject должно быть объектом`);
@@ -96,11 +129,38 @@ const readPermission = (item: Json, where: string, errors: string[]): Permission
     errors.push(`${where}: тип субъекта должен быть user или group`);
     return null;
   }
-  return {
+  if (version === 1 && (Object.hasOwn(item, "validFrom") || Object.hasOwn(item, "validUntil"))) {
+    errors.push(`${where}: поля validFrom и validUntil не поддерживаются в версии 1`);
+    return null;
+  }
+  const base: Permission = {
     id: readText(item, "id", where, errors),
     subject: { type: subject.type, id: readText(subject, "id", `${where}.subject`, errors) },
     serviceId: readText(item, "serviceId", where, errors),
   };
+  if (version === 1) {
+    return base;
+  }
+
+  const hasFrom = Object.hasOwn(item, "validFrom");
+  const hasUntil = Object.hasOwn(item, "validUntil");
+  if (hasFrom !== hasUntil) {
+    errors.push(`${where}: нужны обе границы интервала validFrom и validUntil`);
+    return null;
+  }
+  if (!hasFrom) {
+    return base;
+  }
+  const validFrom = readUtcInstant(item.validFrom, where, "validFrom", errors);
+  const validUntil = readUtcInstant(item.validUntil, where, "validUntil", errors);
+  if (validFrom === null || validUntil === null) {
+    return null;
+  }
+  if (Date.parse(validFrom) >= Date.parse(validUntil)) {
+    errors.push(`${where}: начало интервала должно быть раньше окончания`);
+    return null;
+  }
+  return { ...base, validFrom, validUntil };
 };
 
 const checkReferences = (config: Config, source: Json, errors: string[]): void => {
@@ -154,13 +214,18 @@ export const parseConfigFile = (text: string): ParseResult => {
       errors: [`Версия формата ${version} новее поддерживаемой ${CONFIG_VERSION}`],
     };
   }
+  if (version < 1) {
+    return { ok: false, errors: [`Неподдерживаемая версия формата ${version}`] };
+  }
 
   const errors: string[] = [];
   const config: Config = {
     users: readList(root, "users", errors, readUser),
     groups: readList(root, "groups", errors, readNamed),
     services: readList(root, "services", errors, readNamed),
-    permissions: readList(root, "permissions", errors, readPermission),
+    permissions: readList(root, "permissions", errors, (item, where, itemErrors) =>
+      readPermission(item, where, itemErrors, version),
+    ),
   };
   if (errors.length > 0) {
     return { ok: false, errors };

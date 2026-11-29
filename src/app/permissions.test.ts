@@ -17,6 +17,61 @@ describe("добавление разрешения", () => {
     expect(accessOf(next, "vera", "ledger").granted).toBe(true);
   });
 
+  it("добавляет временное разрешение рядом с постоянным", () => {
+    const interval = {
+      validFrom: "2026-12-01T06:00:00.000Z",
+      validUntil: "2026-12-01T15:00:00.000Z",
+    };
+    const next = addPermission(seedConfig, { type: "user", id: "anna" }, "ledger", interval);
+
+    expect(next.permissions).toHaveLength(seedConfig.permissions.length + 1);
+    expect(next.permissions.at(-1)).toMatchObject(interval);
+    const added = next.permissions.at(-1);
+    const sources = calculateAccess(next, {
+      userId: "anna",
+      serviceId: "ledger",
+      at: new Date("2026-12-01T10:00:00.000Z"),
+    }).sources;
+    expect(sources).toContainEqual({ kind: "direct", permissionId: added?.id });
+    expect(sources).toContainEqual({ kind: "direct", permissionId: "p1" });
+  });
+
+  it("не создаёт дубль временного разрешения с теми же границами", () => {
+    const interval = {
+      validFrom: "2026-12-01T06:00:00.000Z",
+      validUntil: "2026-12-01T15:00:00.000Z",
+    };
+    const first = addPermission(seedConfig, { type: "user", id: "anna" }, "ledger", interval);
+    const second = addPermission(first, { type: "user", id: "anna" }, "ledger", interval);
+
+    expect(second).toBe(first);
+  });
+
+  it("добавляет второе временное разрешение с другим интервалом", () => {
+    const subject = { type: "user", id: "anna" } as const;
+    const first = addPermission(seedConfig, subject, "ledger", {
+      validFrom: "2026-12-01T06:00:00.000Z",
+      validUntil: "2026-12-01T15:00:00.000Z",
+    });
+    const second = addPermission(first, subject, "ledger", {
+      validFrom: "2026-12-02T06:00:00.000Z",
+      validUntil: "2026-12-02T15:00:00.000Z",
+    });
+
+    expect(second.permissions).toHaveLength(seedConfig.permissions.length + 2);
+  });
+
+  it("считает постоянное и временное разрешения на одну пару разными", () => {
+    const permanent = addPermission(seedConfig, { type: "user", id: "anna" }, "ledger");
+    const temporary = addPermission(permanent, { type: "user", id: "anna" }, "ledger", {
+      validFrom: "2026-12-01T06:00:00.000Z",
+      validUntil: "2026-12-01T15:00:00.000Z",
+    });
+
+    expect(permanent).toBe(seedConfig);
+    expect(temporary.permissions).toHaveLength(seedConfig.permissions.length + 1);
+  });
+
   it("добавляет разрешение группе, и доступ получают её участники", () => {
     const next = addPermission(seedConfig, { type: "group", id: "support" }, "ledger");
 

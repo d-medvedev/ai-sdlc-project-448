@@ -1,5 +1,5 @@
 import { MantineProvider } from "@mantine/core";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { exportConfig } from "../app/config-file";
@@ -7,10 +7,10 @@ import { seedConfig } from "../app/seed";
 import { STORAGE_KEY } from "../app/storage";
 import { App } from "./App";
 
-const renderApp = () =>
+const renderApp = (timeZone?: string) =>
   render(
     <MantineProvider>
-      <App />
+      <App timeZone={timeZone} />
     </MantineProvider>,
   );
 
@@ -24,6 +24,36 @@ const upload = async (text: string) => {
   const file = new File([text], "config.json", { type: "application/json" });
   await userEvent.setup().upload(screen.getByTestId("import-input"), file);
 };
+
+describe("отображение срока действия", () => {
+  const timedConfig = {
+    ...seedConfig,
+    permissions: [
+      {
+        ...seedConfig.permissions[2],
+        validFrom: "2026-12-01T06:00:00.000Z",
+        validUntil: "2026-12-01T15:00:00.000Z",
+      },
+    ],
+  };
+
+  it("показывает срок временного разрешения в фиксированном поясе", () => {
+    localStorage.setItem(STORAGE_KEY, exportConfig(timedConfig));
+    renderApp("Europe/Moscow");
+
+    expect(screen.getByTestId("permission-term-p3")).toHaveTextContent(
+      "01.12.2026, 09:00 UTC+03:00 — 01.12.2026, 18:00 UTC+03:00 (Europe/Moscow)",
+    );
+  });
+
+  it("не показывает срок у постоянного разрешения и сохраняет прежний текст", () => {
+    localStorage.setItem(STORAGE_KEY, exportConfig(seedConfig));
+    renderApp("Europe/Moscow");
+
+    expect(screen.queryByTestId("permission-term-p1")).not.toBeInTheDocument();
+    expect(screen.getByTestId("permission-item-p1")).toHaveTextContent("Анна Белова: Учёт");
+  });
+});
 
 describe("редактирование разрешений", () => {
   it("показывает все разрешения конфигурации", () => {
@@ -116,6 +146,20 @@ describe("импорт конфигурации", () => {
 
     await screen.findByTestId("import-status");
     expect(screen.queryByTestId("import-error")).not.toBeInTheDocument();
+  });
+
+  it("принимает файл версии 1 и считает доступ на прошлый и будущий момент", async () => {
+    renderApp("Europe/Moscow");
+    await upload(JSON.stringify({ version: 1, ...seedConfig }));
+
+    expect(await screen.findByTestId("import-status")).toHaveTextContent("Конфигурация заменена");
+    await pickAccess("Анна Белова", "Учёт");
+    for (const moment of ["1990-01-01T00:00", "2100-01-01T00:00"]) {
+      fireEvent.change(screen.getByTestId("evaluation-time"), {
+        target: { value: moment },
+      });
+      expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+    }
   });
 });
 
