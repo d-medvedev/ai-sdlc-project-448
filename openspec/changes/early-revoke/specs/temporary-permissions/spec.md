@@ -8,7 +8,7 @@
 
 ### Requirement: Отображение срока действия
 
-Для разрешения с интервалом панель SHALL показывать `permission-term-<id>` с обеими датами, временем, смещением UTC каждой границы и именем часового пояса отображения. Для отозванного временного разрешения панель SHALL показывать отдельный элемент `permission-revoked-term-<id>` с датой, временем, смещением UTC момента отзыва и именем пояса по тем же правилам представления времени, что и срок (канонический UTC в конфигурации, локальное настенное время на экране — `docs/adr/0001-time-representation.md`). Для постоянного и неотозванного разрешения элемент MUST отсутствовать, текст внутри `permission-item-<id>` MUST остаться прежним.
+Для разрешения с интервалом панель SHALL показывать `permission-term-<id>` с обеими датами, временем, смещением UTC каждой границы и именем часового пояса отображения. Для постоянного разрешения элемент MUST отсутствовать, а текст внутри `permission-item-<id>` MUST остаться прежним.
 
 #### Scenario: Срок временного разрешения виден
 
@@ -19,16 +19,6 @@
 
 - **WHEN** разрешение не имеет границ
 - **THEN** элемента `permission-term-<id>` в документе нет, а `permission-item-<id>` показывает прежний текст «Кому: Сервис»
-
-#### Scenario: Момент отзыва виден отдельным элементом
-
-- **WHEN** у временного разрешения `revokedAt` равен `2026-03-01T06:00:00.000Z`, пояс отображения Europe/Moscow
-- **THEN** в строке есть `permission-revoked-term-<id>` с текстом «01.03.2026, 09:00 UTC+03:00 (Europe/Moscow)», `permission-item-<id>` сохраняет прежний текст
-
-#### Scenario: У постоянного и неотозванного термина отзыва нет
-
-- **WHEN** разрешение постоянное или временное без `revokedAt`
-- **THEN** элемента `permission-revoked-term-<id>` в документе нет
 
 ### Requirement: Дубликаты разрешений
 
@@ -56,7 +46,7 @@
 
 ### Requirement: Стабильные атрибуты data-testid
 
-Экран MUST сохранять `data-testid` `user-select`, `service-select`, `access-result`, `access-sources`, `group-filter`, `permission-subject-select`, `permission-service-select`, `permission-add`, `permission-message`, `import-status`, `evaluation-time`, `permission-starts-at`, `permission-expires-at`, `permission-item-<id>`, `permission-term-<id>`, `permission-remove-<id>`; новым элементам SHALL дать `permission-revoke-<id>`, `permission-revoked-at` и `permission-revoked-term-<id>`. Условные элементы MUST сохранять идентификатор, когда отображаются. Прежние идентификаторы MUST NOT переименовываться.
+Экран MUST сохранять `data-testid` `user-select`, `service-select`, `access-result`, `access-sources`, `group-filter`, `permission-subject-select`, `permission-service-select`, `permission-add`, `permission-message`, `import-status`, `evaluation-time`, `permission-starts-at`, `permission-expires-at`, `permission-item-<id>`, `permission-term-<id>`, `permission-remove-<id>`; прежние идентификаторы MUST NOT переименовываться.
 
 #### Scenario: Постоянные идентификаторы доступны при открытии
 
@@ -78,6 +68,12 @@
 - **WHEN** файл конфигурации успешно импортирован
 - **THEN** у статуса есть `data-testid="import-status"`
 
+## ADDED Requirements
+
+### Requirement: Новые атрибуты data-testid для отзыва
+
+Новым элементам отзыва SHALL дать `data-testid` `permission-revoke-<id>`, `permission-revoked-at` и `permission-revoked-term-<id>`; условные элементы MUST сохранять идентификатор, когда отображаются.
+
 #### Scenario: Кнопка отзыва у временного, термины и поле присутствуют
 
 - **WHEN** в конфигурации временное `p3` без `revokedAt` и постоянное `p1`
@@ -88,11 +84,23 @@
 - **WHEN** у временного `p3` задан `revokedAt`
 - **THEN** `permission-item-p3` остаётся, `permission-revoke-p3` отсутствует, присутствует `permission-revoked-term-p3`
 
-## ADDED Requirements
+### Requirement: Отображение момента отзыва
+
+Для отозванного временного разрешения панель SHALL показывать отдельный элемент `permission-revoked-term-<id>` с датой, временем, смещением UTC момента отзыва и именем часового пояса отображения по тем же правилам представления времени, что и срок. У неотозванного и постоянного разрешения элемент MUST отсутствовать.
+
+#### Scenario: Момент отзыва виден отдельным элементом
+
+- **WHEN** у временного разрешения `revokedAt` равен `2026-03-01T06:00:00.000Z`, пояс отображения Europe/Moscow
+- **THEN** в строке есть `permission-revoked-term-<id>` с текстом «01.03.2026, 09:00 UTC+03:00 (Europe/Moscow)», `permission-item-<id>` сохраняет прежний текст
+
+#### Scenario: У постоянного и неотозванного термина отзыва нет
+
+- **WHEN** разрешение постоянное или временное без `revokedAt`
+- **THEN** элемента `permission-revoked-term-<id>` в документе нет
 
 ### Requirement: Досрочный отзыв временного разрешения
 
-Строка `permission-item-<id>` временного разрешения (обе границы интервала есть, `revokedAt` отсутствует) SHALL содержать кнопку `permission-revoke-<id>`; у постоянного и у отозванного временного кнопки MUST NOT быть. Нажатие с валидным моментом MUST записывать `revokedAt` каноническим UTC, оставлять запись в списке и показывать в `permission-message` «Разрешение отозвано». Отзыв затрагивает только выбранное разрешение.
+Строка `permission-item-<id>` временного разрешения (обе границы интервала есть, `revokedAt` отсутствует) SHALL содержать кнопку `permission-revoke-<id>`; у постоянного и у отозванного временного кнопки MUST NOT быть. Нажатие с валидным моментом MUST записывать `revokedAt` каноническим UTC, оставлять запись в списке и показывать в `permission-message` «Разрешение отозвано».
 
 #### Scenario: Кнопка отзыва нажимается, запись остаётся
 
@@ -106,7 +114,7 @@
 
 ### Requirement: Поле момента отзыва
 
-На панели разрешений SHALL быть одно поле `permission-revoked-at` типа `datetime-local`, общее для всех кнопок `permission-revoke-<id>`; значение SHALL иметь вид `2026-03-01T09:00`. Пустое поле MUST означать момент из `evaluation-time` на момент нажатия. Пустое поле при пустом или недопустимом `evaluation-time` MUST не менять конфигурацию и показывать в `permission-message` «Укажите момент расчёта», «Такого времени не существует» или «Это время неоднозначно».
+На панели разрешений SHALL быть одно поле `permission-revoked-at` типа `datetime-local`, общее для всех кнопок `permission-revoke-<id>`; значение SHALL иметь вид `2026-03-01T09:00`. Пустое поле MUST означать момент из `evaluation-time` на момент нажатия. Пустое поле при пустом или недопустимом `evaluation-time` MUST не менять конфигурацию.
 
 #### Scenario: Пустое поле берёт момент из evaluation-time
 
