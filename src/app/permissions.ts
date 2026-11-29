@@ -74,3 +74,20 @@ export const removePermission = (config: Config, permissionId: string): Config =
   ...config,
   permissions: config.permissions.filter(({ id }) => id !== permissionId),
 });
+
+/**
+ * Отзывает временное разрешение: пишет первый канонический момент отзыва и больше не
+ * перезаписывает его. При неизвестном идентификаторе возвращает конфигурацию без изменений.
+ */
+export const applyRevoke = (config: Config, permissionId: string, revokedAt: string): Config => {
+  let changed = false;
+  const permissions = config.permissions.map((permission) => {
+    if (permission.id !== permissionId || permission.revokedAt !== undefined) {
+      return permission;
+    }
+    changed = true;
+    return { ...permission, revokedAt: canonical(revokedAt) };
+  });
+
+  return changed ? { ...config, permissions } : config;
+};

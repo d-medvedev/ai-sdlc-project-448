@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { Permission } from "../domain/model";
-import { formatPermissionTerm } from "./term";
+import { formatPermissionTerm, formatRevokedTerm } from "./term";
 
-const temporary = (validFrom: string, validUntil: string): Permission => ({
+const temporary = (validFrom: string, validUntil: string, revokedAt?: string): Permission => ({
   id: "p6",
   subject: { type: "user", id: "boris" },
   serviceId: "repository",
   validFrom,
   validUntil,
+  ...(revokedAt !== undefined ? { revokedAt } : {}),
 });
 
 describe("отображение срока разрешения", () => {
@@ -35,5 +36,59 @@ describe("отображение срока разрешения", () => {
     };
 
     expect(formatPermissionTerm(permission, "Europe/Moscow")).toBeNull();
+  });
+});
+
+describe("отображение момента отзыва", () => {
+  it("показывает дату, время UTC со смещением и пояс", () => {
+    expect(
+      formatRevokedTerm(
+        temporary(
+          "2026-12-01T06:00:00.000Z",
+          "2026-12-01T15:00:00.000Z",
+          "2026-03-01T06:00:00.000Z",
+        ),
+        "Europe/Moscow",
+      ),
+    ).toBe("01.03.2026, 09:00 UTC+03:00 (Europe/Moscow)");
+  });
+
+  it("возвращает null у разрешения без отзыва", () => {
+    expect(
+      formatRevokedTerm(
+        temporary("2026-12-01T06:00:00.000Z", "2026-12-01T15:00:00.000Z"),
+        "Europe/Moscow",
+      ),
+    ).toBeNull();
+  });
+
+  it("возвращает null у постоянного разрешения", () => {
+    const permission: Permission = {
+      id: "p1",
+      subject: { type: "user", id: "anna" },
+      serviceId: "ledger",
+    };
+
+    expect(formatRevokedTerm(permission, "Europe/Moscow")).toBeNull();
+  });
+
+  it("возвращает null у постоянного разрешения даже при заданном revokedAt (дефект данных)", () => {
+    const permission: Permission = {
+      id: "p1",
+      subject: { type: "user", id: "anna" },
+      serviceId: "ledger",
+      revokedAt: "2026-03-01T06:00:00.000Z",
+    };
+
+    expect(formatRevokedTerm(permission, "Europe/Moscow")).toBeNull();
+  });
+
+  it("возвращает null при неразбираемом моменте отзыва", () => {
+    expect(
+      formatRevokedTerm(
+        temporary("2026-12-01T06:00:00.000Z", "2026-12-01T15:00:00.000Z", "not-a-date"),
+        "Europe/Moscow",
+      ),
+    ).toBeNull();
   });
 });

@@ -227,6 +227,258 @@ describe("calculateAccess", () => {
   });
 });
 
+describe("отзыв временного разрешения", () => {
+  const configWith = (permissions: Config["permissions"]): Config => ({
+    ...config,
+    permissions,
+  });
+
+  const temporary = (
+    id: string,
+    subject: Config["permissions"][number]["subject"],
+    serviceId: string,
+    overrides: Partial<Config["permissions"][number]> = {},
+  ): Config["permissions"][number] => ({
+    id,
+    subject,
+    serviceId,
+    validFrom: "2026-12-01T06:00:00.000Z",
+    validUntil: "2026-12-01T15:00:00.000Z",
+    ...overrides,
+  });
+
+  const revoked = (revokedAt: string | undefined) =>
+    configWith([temporary("pr1", { type: "user", id: "boris" }, "repository", { revokedAt })]);
+
+  it("даёт доступ до момента отзыва внутри интервала", () => {
+    const result = calculateAccess(revoked("2026-12-01T10:00:00.000Z"), {
+      userId: "boris",
+      serviceId: "repository",
+      at: new Date("2026-12-01T09:00:00.000Z"),
+    });
+
+    expect(result).toEqual({ granted: true, sources: [{ kind: "direct", permissionId: "pr1" }] });
+  });
+
+  it("не даёт доступ с момента отзыва включительно", () => {
+    const result = calculateAccess(revoked("2026-12-01T10:00:00.000Z"), {
+      userId: "boris",
+      serviceId: "repository",
+      at: new Date("2026-12-01T10:00:00.000Z"),
+    });
+
+    expect(result).toEqual({ granted: false, sources: [] });
+  });
+
+  it("не даёт доступ после момента отзыва", () => {
+    const result = calculateAccess(revoked("2026-12-01T10:00:00.000Z"), {
+      userId: "boris",
+      serviceId: "repository",
+      at: new Date("2026-12-01T14:59:00.000Z"),
+    });
+
+    expect(result).toEqual({ granted: false, sources: [] });
+  });
+});
+
+describe("положение отзыва относительно интервала", () => {
+  const configWith = (permissions: Config["permissions"]): Config => ({
+    ...config,
+    permissions,
+  });
+
+  const inside = (revokedAt: string | undefined) =>
+    configWith([
+      {
+        id: "pr2",
+        subject: { type: "user", id: "boris" },
+        serviceId: "repository",
+        validFrom: "2026-12-01T06:00:00.000Z",
+        validUntil: "2026-12-01T15:00:00.000Z",
+        revokedAt,
+      },
+    ]);
+
+  it("отзыв до начала интервала не даёт доступ при любом моменте внутри интервала", () => {
+    for (const moment of [
+      "2026-12-01T06:00:00.000Z",
+      "2026-12-01T10:00:00.000Z",
+      "2026-12-01T14:59:00.000Z",
+    ]) {
+      const result = calculateAccess(inside("2026-12-01T05:00:00.000Z"), {
+        userId: "boris",
+        serviceId: "repository",
+        at: new Date(moment),
+      });
+
+      expect(result).toEqual({ granted: false, sources: [] });
+    }
+  });
+
+  it("отзыв после окончания интервала не влияет на доступ внутри интервала", () => {
+    const result = calculateAccess(inside("2026-12-01T16:00:00.000Z"), {
+      userId: "boris",
+      serviceId: "repository",
+      at: new Date("2026-12-01T10:00:00.000Z"),
+    });
+
+    expect(result).toEqual({ granted: true, sources: [{ kind: "direct", permissionId: "pr2" }] });
+  });
+
+  it("полуоткрытая граница окончания остаётся: момент окончания не включается и после отзыва", () => {
+    const result = calculateAccess(inside("2026-12-01T16:00:00.000Z"), {
+      userId: "boris",
+      serviceId: "repository",
+      at: new Date("2026-12-01T15:00:00.000Z"),
+    });
+
+    expect(result).toEqual({ granted: false, sources: [] });
+  });
+});
+
+describe("некорректный отзыв", () => {
+  const configWith = (permissions: Config["permissions"]): Config => ({
+    ...config,
+    permissions,
+  });
+
+  it("не даёт доступ при неразбираемом revokedAt временного разрешения", () => {
+    const result = calculateAccess(
+      configWith([
+        {
+          id: "pr3",
+          subject: { type: "user", id: "vera" },
+          serviceId: "vault",
+          validFrom: "2026-12-01T06:00:00.000Z",
+          validUntil: "2026-12-01T15:00:00.000Z",
+          revokedAt: "not-a-date",
+        },
+      ]),
+      { userId: "vera", serviceId: "vault", at: new Date("2026-12-01T10:00:00.000Z") },
+    );
+
+    expect(result).toEqual({ granted: false, sources: [] });
+  });
+
+  it("постоянное разрешение с revokedAt (дефект данных) неактивно при любом моменте", () => {
+    const defective = configWith([
+      {
+        id: "pr4",
+        subject: { type: "user", id: "boris" },
+        serviceId: "ledger",
+        revokedAt: "2026-12-01T10:00:00.000Z",
+      },
+    ]);
+
+    for (const moment of ["1990-01-01T00:00:00Z", "2100-12-31T23:59:00Z"]) {
+      const result = calculateAccess(defective, {
+        userId: "boris",
+        serviceId: "ledger",
+        at: new Date(moment),
+      });
+
+      expect(result).toEqual({ granted: false, sources: [] });
+    }
+  });
+});
+
+describe("отзыв временного разрешения группы", () => {
+  const configWith = (permissions: Config["permissions"]): Config => ({
+    ...config,
+    permissions,
+  });
+
+  const groupRevoked = (revokedAt: string | undefined) =>
+    configWith([
+      {
+        id: "pr5",
+        subject: { type: "group", id: "accounting" },
+        serviceId: "vault",
+        validFrom: "2026-12-01T06:00:00.000Z",
+        validUntil: "2026-12-01T15:00:00.000Z",
+        revokedAt,
+      },
+    ]);
+
+  it("до момента отзыва даёт групповой источник участнику", () => {
+    const result = calculateAccess(groupRevoked("2026-12-01T10:00:00.000Z"), {
+      userId: "anna",
+      serviceId: "vault",
+      at: new Date("2026-12-01T09:00:00.000Z"),
+    });
+
+    expect(result).toEqual({
+      granted: true,
+      sources: [{ kind: "group", permissionId: "pr5", groupId: "accounting" }],
+    });
+  });
+
+  it("с момента отзыва при отсутствии других источников закрывает доступ", () => {
+    const result = calculateAccess(groupRevoked("2026-12-01T10:00:00.000Z"), {
+      userId: "anna",
+      serviceId: "vault",
+      at: new Date("2026-12-01T10:00:00.000Z"),
+    });
+
+    expect(result).toEqual({ granted: false, sources: [] });
+  });
+});
+
+describe("два прямых временных разрешения на один сервис", () => {
+  const configWith = (permissions: Config["permissions"]): Config => ({
+    ...config,
+    permissions,
+  });
+
+  const twoDirect = (revokedAt: string | undefined) =>
+    configWith([
+      {
+        id: "pr6",
+        subject: { type: "user", id: "boris" },
+        serviceId: "ledger",
+        validFrom: "2026-12-01T06:00:00.000Z",
+        validUntil: "2026-12-01T15:00:00.000Z",
+        revokedAt,
+      },
+      {
+        id: "pr7",
+        subject: { type: "user", id: "boris" },
+        serviceId: "ledger",
+        validFrom: "2026-12-01T06:00:00.000Z",
+        validUntil: "2026-12-01T15:00:00.000Z",
+      },
+    ]);
+
+  it("после отзыва первого оставляет доступ со вторым источником", () => {
+    const result = calculateAccess(twoDirect("2026-12-01T10:00:00.000Z"), {
+      userId: "boris",
+      serviceId: "ledger",
+      at: new Date("2026-12-01T10:00:00.000Z"),
+    });
+
+    expect(result).toEqual({
+      granted: true,
+      sources: [{ kind: "direct", permissionId: "pr7" }],
+    });
+  });
+
+  it("до момента отзыва первого содержит оба прямых источника в порядке выдачи", () => {
+    const result = calculateAccess(twoDirect("2026-12-01T10:00:00.000Z"), {
+      userId: "boris",
+      serviceId: "ledger",
+      at: new Date("2026-12-01T09:00:00.000Z"),
+    });
+
+    expect(result).toEqual({
+      granted: true,
+      sources: [
+        { kind: "direct", permissionId: "pr6" },
+        { kind: "direct", permissionId: "pr7" },
+      ],
+    });
+  });
+});
+
 describe("неполный или некорректный интервал", () => {
   const onlyPermission = (permission: Config["permissions"][number]): Config => ({
     ...config,

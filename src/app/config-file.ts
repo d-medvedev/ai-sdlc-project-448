@@ -2,21 +2,25 @@ import type { Config, Group, Permission, Service, User } from "../domain/model";
 
 // Формат файла конфигурации (JSON, одинаковый для экспорта, импорта и хранения в браузере):
 //   {
-//     "version": 2,                                   целое число, поддерживаются 1 и 2
+//     "version": 3,                                   целое число, поддерживаются 1, 2 и 3
 //     "users": [{ "id", "name", "groupIds": [groupId] }],
 //     "groups": [{ "id", "name" }],
 //     "services": [{ "id", "name" }],
 //     "permissions": [{
 //       "id", "subject": { "type": "user" | "group", "id" }, "serviceId",
-//       "validFrom"?: UTC, "validUntil"?: UTC               обе границы или ни одной
+//       "validFrom"?: UTC, "validUntil"?: UTC,        обе границы или ни одной (версии 2 и 3)
+//       "revokedAt"?: UTC                            момент досрочного отзыва, только у временного (версия 3)
 //     }]
 //   }
 // Идентификаторы внутри списка уникальны. Разрешения и участие в группах ссылаются на
 // существующие записи, иначе файл отвергается целиком. Неизвестные поля игнорируются: новые
 // поля добавляются как необязательные, версия растёт только при несовместимой правке.
 // Файл версии 1 не знает интервалов: собственные ключи validFrom и validUntil в нём — ошибка.
+// Файлы версий 1 и 2 не знают отзыва: собственный ключ revokedAt в них — ошибка. В версии 3
+// собственный ключ revokedAt у постоянного разрешения (без обеих границ) — ошибка: дефект не
+// превращается в бессрочный доступ. Положение revokedAt относительно интервала не проверяется.
 
-export const CONFIG_VERSION = 2;
+export const CONFIG_VERSION = 3;
 
 export type ParseResult = { ok: true; config: Config } | { ok: false; errors: string[] };
 
@@ -133,6 +137,11 @@ const readPermission = (
     errors.push(`${where}: поля validFrom и validUntil не поддерживаются в версии 1`);
     return null;
   }
+  const hasRevokedAt = Object.hasOwn(item, "revokedAt");
+  if (version < 3 && hasRevokedAt) {
+    errors.push(`${where}: поле revokedAt не поддерживается в версии ${version}`);
+    return null;
+  }
   const base: Permission = {
     id: readText(item, "id", where, errors),
     subject: { type: subject.type, id: readText(subject, "id", `${where}.subject`, errors) },
@@ -149,6 +158,10 @@ const readPermission = (
     return null;
   }
   if (!hasFrom) {
+    if (hasRevokedAt) {
+      errors.push(`${where}: поле revokedAt не поддерживается у постоянного разрешения`);
+      return null;
+    }
     return base;
   }
   const validFrom = readUtcInstant(item.validFrom, where, "validFrom", errors);
@@ -160,7 +173,13 @@ const readPermission = (
     errors.push(`${where}: начало интервала должно быть раньше окончания`);
     return null;
   }
-  return { ...base, validFrom, validUntil };
+  const revokedAt = hasRevokedAt
+    ? readUtcInstant(item.revokedAt, where, "revokedAt", errors)
+    : undefined;
+  if (revokedAt === null) {
+    return null;
+  }
+  return { ...base, validFrom, validUntil, revokedAt };
 };
 
 const checkReferences = (config: Config, source: Json, errors: string[]): void => {

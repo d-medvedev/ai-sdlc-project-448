@@ -540,6 +540,116 @@ describe("временное разрешение группы", () => {
   });
 });
 
+describe("отзыв временного разрешения на экране", () => {
+  const revokedDirect: Config = {
+    ...seedConfig,
+    permissions: [
+      {
+        ...seedConfig.permissions[2],
+        validFrom: "2026-12-01T06:00:00.000Z",
+        validUntil: "2026-12-01T15:00:00.000Z",
+        revokedAt: "2026-12-01T07:00:00.000Z",
+      },
+      seedConfig.permissions[1],
+    ],
+  };
+
+  const setEvaluationTime = (iso: string) => {
+    fireEvent.change(screen.getByTestId("evaluation-time"), {
+      target: { value: localTimeOf(iso) },
+    });
+  };
+
+  it("до момента отзыва внутри интервала показывает «Доступ есть» с источником", async () => {
+    localStorage.setItem(STORAGE_KEY, exportConfig(revokedDirect));
+    renderApp();
+    await pick("Борис Каримов", "Репозиторий");
+    setEvaluationTime("2026-12-01T06:30:00.000Z");
+
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+    expect(screen.getByTestId("access-sources")).toHaveTextContent("Прямое разрешение");
+  });
+
+  it("с момента отзыва (включительно) показывает «Доступа нет» и скрывает источники", async () => {
+    localStorage.setItem(STORAGE_KEY, exportConfig(revokedDirect));
+    renderApp();
+    await pick("Борис Каримов", "Репозиторий");
+    setEvaluationTime("2026-12-01T07:00:00.000Z");
+
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+    expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+  });
+
+  it("отзыв прямого временного не убирает групповой источник того же сервиса", async () => {
+    localStorage.setItem(STORAGE_KEY, exportConfig(revokedDirect));
+    renderApp();
+    await pick("Анна Белова", "Учёт");
+    setEvaluationTime("2026-12-01T10:00:00.000Z");
+
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+    expect(screen.getByTestId("access-sources")).toHaveTextContent("Группа «Бухгалтерия»");
+    expect(screen.getByTestId("access-sources")).not.toHaveTextContent("Прямое разрешение");
+  });
+
+  it("два прямых временных на один сервис: после отзыва первого остаётся второй источник", async () => {
+    const twoDirect: Config = {
+      ...seedConfig,
+      permissions: [
+        {
+          id: "pr1",
+          subject: { type: "user", id: "boris" },
+          serviceId: "repository",
+          validFrom: "2026-12-01T06:00:00.000Z",
+          validUntil: "2026-12-01T15:00:00.000Z",
+          revokedAt: "2026-12-01T07:00:00.000Z",
+        },
+        {
+          id: "pr2",
+          subject: { type: "user", id: "boris" },
+          serviceId: "repository",
+          validFrom: "2026-12-01T06:00:00.000Z",
+          validUntil: "2026-12-01T15:00:00.000Z",
+        },
+      ],
+    };
+    localStorage.setItem(STORAGE_KEY, exportConfig(twoDirect));
+    renderApp();
+    await pick("Борис Каримов", "Репозиторий");
+    setEvaluationTime("2026-12-01T10:00:00.000Z");
+
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+    const items = within(screen.getByTestId("access-sources")).getAllByRole("listitem");
+    expect(items).toHaveLength(1);
+    expect(items[0]).toHaveTextContent("Прямое разрешение");
+  });
+
+  it("временное групповое с отзывом: до — группа, после — «Доступа нет»", async () => {
+    const groupRevoked: Config = {
+      ...seedConfig,
+      permissions: [
+        {
+          id: "pr3",
+          subject: { type: "group", id: "support" },
+          serviceId: "mail",
+          validFrom: "2026-12-01T06:00:00.000Z",
+          validUntil: "2026-12-01T15:00:00.000Z",
+          revokedAt: "2026-12-01T07:00:00.000Z",
+        },
+      ],
+    };
+    localStorage.setItem(STORAGE_KEY, exportConfig(groupRevoked));
+    renderApp();
+    await pick("Борис Каримов", "Почта");
+    setEvaluationTime("2026-12-01T06:30:00.000Z");
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+    expect(screen.getByTestId("access-sources")).toHaveTextContent("Группа «Поддержка»");
+
+    setEvaluationTime("2026-12-01T07:00:00.000Z");
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+    expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+  });
+});
+
 describe("атрибуты data-testid", () => {
   it("сохраняет прежние идентификаторы и добавляет идентификаторы новых элементов", () => {
     renderApp();
@@ -578,5 +688,25 @@ describe("атрибуты data-testid", () => {
 
     await upload(exportConfig(seedConfig));
     expect(await screen.findByTestId("import-status")).toBeInTheDocument();
+  });
+
+  it("показывает новые data-testid отзыва у временного разрешения", () => {
+    const revokedConfig = {
+      ...seedConfig,
+      permissions: [
+        {
+          ...seedConfig.permissions[2],
+          validFrom: "2026-12-01T06:00:00.000Z",
+          validUntil: "2026-12-01T15:00:00.000Z",
+        },
+      ],
+    };
+    localStorage.setItem(STORAGE_KEY, exportConfig(revokedConfig));
+    renderApp();
+
+    expect(screen.getByTestId("permission-revoke-p3")).toBeInTheDocument();
+    expect(screen.getByTestId("permission-revoked-at")).toBeInTheDocument();
+    expect(screen.queryByTestId("permission-revoked-term-p3")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("permission-revoke-p1")).not.toBeInTheDocument();
   });
 });

@@ -3,14 +3,15 @@ import { calculateAccess } from "../domain/access";
 import type { AccessResult } from "../domain/access";
 import type { Config, Subject } from "../domain/model";
 import { exportConfig, parseConfigFile } from "./config-file";
-import { addPermission, removePermission } from "./permissions";
+import { addPermission, applyRevoke, removePermission } from "./permissions";
 import type { PermissionInterval } from "./permissions";
 import { loadConfig, saveConfig } from "./storage";
 import { formatLocalDateTime, parseLocalDateTime } from "./time";
 import type { ParseReason } from "./time";
 
 export { filterUsersByGroup, resolveSelectedUser } from "./group-filter";
-export { formatPermissionTerm } from "./term";
+export { formatPermissionTerm, formatRevokedTerm } from "./term";
+export { applyRevoke, addPermission, removePermission } from "./permissions";
 
 export type { AccessResult, AccessSource } from "../domain/access";
 export type { Config, Group, Permission, Service, Subject, User } from "../domain/model";
@@ -18,6 +19,11 @@ export type { Config, Group, Permission, Service, Subject, User } from "../domai
 export type GrantResult =
   | { kind: "granted" }
   | { kind: "exists" }
+  | { kind: "invalid"; message: string };
+export type RevokeResult =
+  | { kind: "revoked" }
+  | { kind: "already-revoked" }
+  | { kind: "not-found"; message: string }
   | { kind: "invalid"; message: string };
 export type AccessCheckResult = AccessResult | { error: string };
 export type ImportResult = { ok: true } | { ok: false; errors: string[] };
@@ -36,14 +42,17 @@ export type Simulator = {
     startsAt?: string,
     expiresAt?: string,
   ) => GrantResult;
-  revokePermission: (permissionId: string) => void;
+  /** Отзывает временное разрешение моментом из поля отзыва (пустое — момент расчёта). */
+  revokePermission: (permissionId: string, revokedAtLocal: string) => RevokeResult;
+  /** Снимает ровно одно разрешение по идентификатору, остальные источники не трогает. */
+  removePermission: (permissionId: string) => void;
   /** Текст файла экспорта для текущей конфигурации. */
   exportJson: () => string;
   /** Проверяет файл целиком. При ошибке конфигурация не меняется, при успехе заменяется и сохраняется. */
   importJson: (text: string) => ImportResult;
 };
 
-const invalidMoment = (reason: ParseReason): GrantResult => {
+const grantInvalidMoment = (reason: ParseReason): GrantResult => {
   switch (reason) {
     case "nonexistent":
       return { kind: "invalid", message: "Такого времени не существует" };
@@ -52,6 +61,32 @@ const invalidMoment = (reason: ParseReason): GrantResult => {
     default:
       return { kind: "invalid", message: "Укажите корректное время" };
   }
+};
+
+const revokeInvalidMoment = (reason: ParseReason): RevokeResult => {
+  switch (reason) {
+    case "nonexistent":
+      return { kind: "invalid", message: "Такого времени не существует" };
+    case "ambiguous":
+      return { kind: "invalid", message: "Это время неоднозначно" };
+    default:
+      return { kind: "invalid", message: "Укажите момент расчёта" };
+  }
+};
+
+const parseRevokeMoment = (
+  value: string,
+  evaluationTime: string,
+  timeZone: string,
+): { ok: true; instant: Date } | { ok: false; result: RevokeResult } => {
+  const parsed =
+    value === ""
+      ? parseLocalDateTime(evaluationTime, timeZone)
+      : parseLocalDateTime(value, timeZone);
+  if (!parsed.ok) {
+    return { ok: false, result: revokeInvalidMoment(parsed.reason) };
+  }
+  return { ok: true, instant: parsed.instant };
 };
 
 const browserTimeZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -97,11 +132,11 @@ export const useSimulator = (timeZone: string = browserTimeZone()): Simulator =>
     if (startsAt !== "") {
       const from = parseLocalDateTime(startsAt, timeZone);
       if (!from.ok) {
-        return invalidMoment(from.reason);
+        return grantInvalidMoment(from.reason);
       }
       const until = parseLocalDateTime(expiresAt, timeZone);
       if (!until.ok) {
-        return invalidMoment(until.reason);
+        return grantInvalidMoment(until.reason);
       }
       if (from.instant.getTime() >= until.instant.getTime()) {
         return { kind: "invalid", message: "Начало должно быть раньше окончания" };
@@ -120,6 +155,29 @@ export const useSimulator = (timeZone: string = browserTimeZone()): Simulator =>
     return { kind: "granted" };
   };
 
+  const revokePermission = (permissionId: string, revokedAtLocal: string): RevokeResult => {
+    const permission = config.permissions.find(({ id }) => id === permissionId);
+    if (permission === undefined) {
+      return { kind: "not-found", message: "Разрешение не найдено" };
+    }
+    if (permission.validFrom === undefined || permission.validUntil === undefined) {
+      return { kind: "invalid", message: "Отозвать можно только временное разрешение" };
+    }
+    if (permission.revokedAt !== undefined) {
+      return { kind: "already-revoked" };
+    }
+    const parsed = parseRevokeMoment(revokedAtLocal, evaluationTime, timeZone);
+    if (!parsed.ok) {
+      return parsed.result;
+    }
+    const next = applyRevoke(config, permissionId, parsed.instant.toISOString());
+    if (next === config) {
+      return { kind: "already-revoked" };
+    }
+    replace(next);
+    return { kind: "revoked" };
+  };
+
   return {
     config,
     timeZone,
@@ -127,7 +185,8 @@ export const useSimulator = (timeZone: string = browserTimeZone()): Simulator =>
     setEvaluationTime,
     checkAccess,
     grantPermission,
-    revokePermission: (permissionId) => replace(removePermission(config, permissionId)),
+    revokePermission,
+    removePermission: (permissionId) => replace(removePermission(config, permissionId)),
     exportJson: () => exportConfig(config),
     importJson: (text) => {
       const result = parseConfigFile(text);

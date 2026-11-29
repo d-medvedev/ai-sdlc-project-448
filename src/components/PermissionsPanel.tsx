@@ -1,7 +1,7 @@
 import { Button, Group, NativeSelect, Paper, Stack, Text, TextInput, Title } from "@mantine/core";
 import { useState } from "react";
-import { formatPermissionTerm } from "../app";
-import type { Config, GrantResult, Permission, Subject } from "../app";
+import { formatPermissionTerm, formatRevokedTerm } from "../app";
+import type { Config, GrantResult, Permission, RevokeResult, Subject } from "../app";
 
 type Props = {
   config: Config;
@@ -11,10 +11,14 @@ type Props = {
     startsAt?: string,
     expiresAt?: string,
   ) => GrantResult;
-  onRevoke: (permissionId: string) => void;
+  onRevoke: (permissionId: string, revokedAtLocal: string) => RevokeResult;
+  onRemove: (permissionId: string) => void;
   /** Пояс отображения срока; по умолчанию пояс браузера. */
   timeZone?: string;
 };
+
+const isTemporary = (permission: Permission): boolean =>
+  permission.validFrom !== undefined && permission.validUntil !== undefined;
 
 const subjectName = (subject: Subject, config: Config): string => {
   if (subject.type === "user") {
@@ -34,11 +38,12 @@ const toSubject = (value: string): Subject | null => {
   return (type === "user" || type === "group") && id ? { type, id } : null;
 };
 
-export const PermissionsPanel = ({ config, onGrant, onRevoke, timeZone }: Props) => {
+export const PermissionsPanel = ({ config, onGrant, onRevoke, onRemove, timeZone }: Props) => {
   const [subjectValue, setSubjectValue] = useState("");
   const [serviceId, setServiceId] = useState("");
   const [startsAt, setStartsAt] = useState("");
   const [expiresAt, setExpiresAt] = useState("");
+  const [revokedAtLocal, setRevokedAtLocal] = useState("");
   const [message, setMessage] = useState("");
   const zone = timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -56,6 +61,17 @@ export const PermissionsPanel = ({ config, onGrant, onRevoke, timeZone }: Props)
     }
   };
 
+  const revoke = (permissionId: string) => {
+    const result = onRevoke(permissionId, revokedAtLocal);
+    if (result.kind === "revoked") {
+      setMessage("Разрешение отозвано");
+    } else if (result.kind === "already-revoked") {
+      setMessage("Разрешение уже отозвано");
+    } else if (result.kind === "not-found" || result.kind === "invalid") {
+      setMessage(result.message);
+    }
+  };
+
   return (
     <Paper withBorder p="md">
       <Stack gap="sm">
@@ -64,28 +80,54 @@ export const PermissionsPanel = ({ config, onGrant, onRevoke, timeZone }: Props)
         </Title>
         {config.permissions.map((permission) => {
           const term = formatPermissionTerm(permission, zone);
+          const revokedTerm = formatRevokedTerm(permission, zone);
+          const temporary = isTemporary(permission);
           return (
             <Stack key={permission.id} gap={2}>
               <Group justify="space-between" data-testid={`permission-item-${permission.id}`}>
                 <Text>{describePermission(permission, config)}</Text>
-                <Button
-                  variant="default"
-                  size="xs"
-                  data-testid={`permission-remove-${permission.id}`}
-                  onClick={() => onRevoke(permission.id)}
-                >
-                  Удалить
-                </Button>
+                <Group gap="xs">
+                  {temporary && permission.revokedAt === undefined && (
+                    <Button
+                      variant="default"
+                      size="xs"
+                      data-testid={`permission-revoke-${permission.id}`}
+                      onClick={() => revoke(permission.id)}
+                    >
+                      Отозвать
+                    </Button>
+                  )}
+                  <Button
+                    variant="default"
+                    size="xs"
+                    data-testid={`permission-remove-${permission.id}`}
+                    onClick={() => onRemove(permission.id)}
+                  >
+                    Удалить
+                  </Button>
+                </Group>
               </Group>
               {term !== null && (
                 <Text size="sm" c="dimmed" data-testid={`permission-term-${permission.id}`}>
                   {term}
                 </Text>
               )}
+              {revokedTerm !== null && (
+                <Text size="sm" c="dimmed" data-testid={`permission-revoked-term-${permission.id}`}>
+                  {revokedTerm}
+                </Text>
+              )}
             </Stack>
           );
         })}
         <Group align="flex-end">
+          <TextInput
+            label="Момент отзыва"
+            type="datetime-local"
+            data-testid="permission-revoked-at"
+            value={revokedAtLocal}
+            onChange={(event) => setRevokedAtLocal(event.currentTarget.value)}
+          />
           <NativeSelect
             label="Кому выдать"
             data-testid="permission-subject-select"

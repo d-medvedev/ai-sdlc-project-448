@@ -26,6 +26,7 @@ export const App = ({ timeZone }: Props = {}) => {
     checkAccess,
     grantPermission,
     revokePermission,
+    removePermission,
     exportJson,
     importJson,
   } = useSimulator(timeZone);
@@ -109,6 +110,7 @@ export const App = ({ timeZone }: Props = {}) => {
           timeZone={timeZone}
           onGrant={grantPermission}
           onRevoke={revokePermission}
+          onRemove={removePermission}
         />
         <ConfigTransfer exportJson={exportJson} onImport={importJson} />
       </Stack>
