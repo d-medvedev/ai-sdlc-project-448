@@ -1,4 +1,4 @@
-import type { Config } from "./model";
+import type { Config, Permission } from "./model";
 
 export type AccessQuery = {
   userId: string;
@@ -13,11 +13,35 @@ export type AccessSource =
 
 export type AccessResult = { granted: boolean; sources: AccessSource[] };
 
+const momentOf = (value: string): number | null => {
+  const milliseconds = Date.parse(value);
+  return Number.isFinite(milliseconds) ? milliseconds : null;
+};
+
+// Постоянное разрешение — только отсутствие обеих границ. Неполный или испорченный интервал
+// неактивен: дефект данных не должен превращаться в бессрочный доступ.
+const isActive = (permission: Permission, at: Date): boolean => {
+  const { validFrom, validUntil } = permission;
+  if (validFrom === undefined && validUntil === undefined) {
+    return true;
+  }
+  if (validFrom === undefined || validUntil === undefined) {
+    return false;
+  }
+  const from = momentOf(validFrom);
+  const until = momentOf(validUntil);
+  if (from === null || until === null) {
+    return false;
+  }
+  const moment = at.getTime();
+  return from <= moment && moment < until;
+};
+
 export const calculateAccess = (config: Config, query: AccessQuery): AccessResult => {
   const user = config.users.find((candidate) => candidate.id === query.userId);
   const groupIds = user?.groupIds ?? [];
   const forService = config.permissions.filter(
-    (permission) => permission.serviceId === query.serviceId,
+    (permission) => permission.serviceId === query.serviceId && isActive(permission, query.at),
   );
 
   const direct: AccessSource[] = forService

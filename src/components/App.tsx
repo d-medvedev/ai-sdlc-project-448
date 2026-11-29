@@ -1,4 +1,4 @@
-import { Container, List, NativeSelect, Paper, Stack, Text, Title } from "@mantine/core";
+import { Container, List, NativeSelect, Paper, Stack, Text, TextInput, Title } from "@mantine/core";
 import { useState } from "react";
 import { filterUsersByGroup, resolveSelectedUser, useSimulator } from "../app";
 import type { AccessSource, Config } from "../app";
@@ -13,14 +13,36 @@ const describeSource = (source: AccessSource, config: Config): string => {
   return `Группа «${group?.name ?? source.groupId}»`;
 };
 
-export const App = () => {
-  const { config, checkAccess, grantPermission, revokePermission, exportJson, importJson } =
-    useSimulator();
+type Props = {
+  /** Пояс ввода и показа; в приложении не задаётся, тесты фиксируют его явно. */
+  timeZone?: string;
+};
+
+export const App = ({ timeZone }: Props = {}) => {
+  const {
+    config,
+    evaluationTime,
+    setEvaluationTime,
+    checkAccess,
+    grantPermission,
+    revokePermission,
+    exportJson,
+    importJson,
+  } = useSimulator(timeZone);
   const [userId, setUserId] = useState("");
   const [groupId, setGroupId] = useState("");
   const [serviceId, setServiceId] = useState("");
 
   const result = userId && serviceId ? checkAccess(userId, serviceId) : null;
+  const sources = result !== null && !("error" in result) && result.granted ? result.sources : [];
+  const answer =
+    result === null
+      ? "Выберите сотрудника и сервис"
+      : "error" in result
+        ? result.error
+        : result.granted
+          ? "Доступ есть"
+          : "Доступа нет";
 
   return (
     <Container size="sm" py="xl">
@@ -63,23 +85,31 @@ export const App = () => {
             ...config.services.map((service) => ({ value: service.id, label: service.name })),
           ]}
         />
+        <TextInput
+          label="Момент расчёта"
+          type="datetime-local"
+          data-testid="evaluation-time"
+          value={evaluationTime}
+          onChange={(event) => setEvaluationTime(event.currentTarget.value)}
+        />
         <Paper withBorder p="md">
           <Text data-testid="access-result" fw={600}>
-            {result === null
-              ? "Выберите сотрудника и сервис"
-              : result.granted
-                ? "Доступ есть"
-                : "Доступа нет"}
+            {answer}
           </Text>
-          {result?.granted && (
+          {sources.length > 0 && (
             <List data-testid="access-sources" mt="sm">
-              {result.sources.map((source) => (
+              {sources.map((source) => (
                 <List.Item key={source.permissionId}>{describeSource(source, config)}</List.Item>
               ))}
             </List>
           )}
         </Paper>
-        <PermissionsPanel config={config} onGrant={grantPermission} onRevoke={revokePermission} />
+        <PermissionsPanel
+          config={config}
+          timeZone={timeZone}
+          onGrant={grantPermission}
+          onRevoke={revokePermission}
+        />
         <ConfigTransfer exportJson={exportJson} onImport={importJson} />
       </Stack>
     </Container>

@@ -52,4 +52,10 @@ describe("хранение конфигурации в браузере", () => 
 
     expect(loadConfig(storage)).toEqual(seedConfig);
   });
+
+  it("загружает сохранённую конфигурацию версии 1", () => {
+    storage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, ...seedConfig }));
+
+    expect(loadConfig(storage)).toEqual(seedConfig);
+  });
 });
