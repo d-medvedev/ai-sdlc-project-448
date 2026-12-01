@@ -1,0 +1,240 @@
+{
+  "schemaVersion": 2,
+  "version": 1,
+  "tools": {
+    "sdlc": ".opencode/sdlc/sdlc"
+  },
+  "publication": {
+    "enforce": true,
+    "templates": "v1",
+    "bootstrapUntilVisibility": true
+  },
+  "metrics": {
+    "manualKinds": [
+      "decision",
+      "manual-action",
+      "verification",
+      "merge"
+    ],
+    "excludedHumanKinds": [
+      "launch"
+    ],
+    "automatedOpsDenominator": "automatedOps/(automatedOps+manualOps)",
+    "note": "automatedOps = eventType=operation with result evidence; manualOps = eventType=human with kind in manualKinds; waiting/active-human are separate intervals and excluded from denominator; checkpoint/service excluded (F-32/MET-01)."
+  },
+  "findings": {
+    "requireMachineReadable": true,
+    "blockFinalizeOnOpen": true
+  },
+  "evidence": {
+    "note": "Checklist minimum for guarded stage changes; not a transition graph. Stage order and human policy live in SKILL. Guarded set_stage revalidates prospectively; a stored evidence report is not a token.",
+    "requiredApprovals": {
+      "implement": [
+        "spec+boundaries"
+      ],
+      "review-code": [
+        "acceptance"
+      ],
+      "finalize": [
+        "spec+boundaries",
+        "acceptance"
+      ],
+      "merge": [
+        "spec+boundaries",
+        "acceptance"
+      ],
+      "verify": [
+        "spec+boundaries",
+        "acceptance",
+        "merge"
+      ],
+      "done": [
+        "spec+boundaries",
+        "acceptance",
+        "merge"
+      ]
+    },
+    "requiredChecks": [
+      "acceptance",
+      "finalize"
+    ]
+  },
+  "telemetry": {
+    "enabled": false,
+    "sink": "null",
+    "spoolPath": ".sdlc/telemetry/spool.jsonl",
+    "allow": [
+      "runId",
+      "stage",
+      "role",
+      "sessionId",
+      "model",
+      "provider",
+      "tokens",
+      "cost",
+      "latencyMs",
+      "eventId"
+    ]
+  },
+  "models": {
+    "planning": "ollama-cloud/glm-5.3",
+    "implementation": "ollama-cloud/deepseek-v4.1-flash:1017",
+    "review": "ollama-cloud/deepseek-v4.1-flash:1017",
+    "orchestrator": "ollama-cloud/deepseek-v4.1-flash:1017 (actual launch model; recorded at launch from session metadata when available, otherwise orchestratorUnconfirmed — F-20; instructive, not enforceable headless)"
+  },
+  "prompts": {
+    "plan": "docs/prompts/plan.md",
+    "reviewSpec": "docs/prompts/review-spec.md",
+    "implement": "docs/prompts/implement.md",
+    "reviewCode": "docs/prompts/review-code.md",
+    "finalize": "docs/prompts/finalize.md"
+  },
+  "checks": [
+    {
+      "command": "make test",
+      "mandatorySource": "AGENTS.md#команды-проверок"
+    },
+    {
+      "command": "make lint",
+      "mandatorySource": "AGENTS.md#команды-проверок"
+    },
+    {
+      "command": "make lint-arch",
+      "mandatorySource": "AGENTS.md#команды-проверок"
+    },
+    {
+      "command": "make build",
+      "mandatorySource": "AGENTS.md#команды-проверок"
+    },
+    {
+      "command": "openspec validate --all --strict",
+      "mandatorySource": "AGENTS.md#команды-проверок"
+    },
+    {
+      "command": "node scripts/sdlc-planning-manifest.mjs verify",
+      "mandatorySource": "docs/sdlc-integration.md#привязка-согласования-к-планирующим-артефактам"
+    }
+  ],
+  "checksManifestNote": "ENTRY Init->Checks (F-37): final manifest non-empty, parseable fail-closed, mandatorySource per entry, commands exist, check files physically in worktree; verifiedSha/exit-0 are NOT entry conditions. EXIT Checks->Acceptance: every manifest entry has checks[coverageOf] exit 0 at verifiedSha=HEAD and exact command string match; ad-hoc/textual claim/env-skip -> blocked. No approval path for an empty manifest (F-16/F-31). Project rule: make targets install npm dependencies (npm ci) when node_modules is absent, so a fresh worktree never skips a mandatory check because dependencies are missing.",
+  "issues": {
+    "repository": "d-medvedev/sdlc-orchestrator",
+    "visibility": "private; repo and channel agreed by human before first publication (F-22 gate: visibilityAgreedAt; before agreement gh WRITE forbidden, pendingAction visibility + blocking question; gh READ of visibility metadata allowed)."
+  },
+  "maxSpecReReviews": 2,
+  "maxCodeReReviews": 2,
+  "git": {
+    "remote": "origin of the worktree (git -C <worktree> remote get-url origin); PR repository, NOT issues.repository (F-03); validate owner/repo before push/PR."
+  },
+  "pr": {
+    "repositoryFrom": "origin of the worktree (d-medvedev/ai-sdlc-project-448); reuse PR by head branch (gh pr list --head <branch> --repo <origin owner/repo>); no duplicate PR (F-17)."
+  },
+  "merge": {
+    "who": "human only",
+    "approval": "scope=merge with mergeSha; gh pr view --repo pr.repository --json mergeCommit,state must show state == \"MERGED\" and mergeCommit.oid == mergeSha (or mergedAt != null) before Verify/Done; mismatch -> blocked re-check (F-26/F-35; gh 2.94 has no status field); orchestrator never merges."
+  },
+  "acceptance": {
+    "binds": "acceptedCommitSha (product worktree commit SHA at acceptance) + snapshotHash; finalizeSha is recorded separately. dotIgnorePaths lists project service paths that do not invalidate acceptance: SDLC state, per-run review reports, the active change directory removed by archive, newly created archive artifacts, and the standard OpenSpec delta-to-base-spec sync. A non-empty diff on any other path requires re-acceptance (T14/F-25). The <runId> placeholder is expanded by the tool from state; the project requires runId == OpenSpec change name so the active change directory and review-report directory resolve correctly.",
+    "dotIgnorePaths": [
+      ".sdlc/**",
+      "docs/reviews/<runId>/**",
+      "openspec/changes/<runId>/**",
+      "openspec/changes/archive/**",
+      "openspec/specs/**"
+    ],
+    "mergeSha": "human decision recorded in approvals[].mergeSha via approval scope=merge; verify gh pr view --repo <origin owner/repo> --json mergeCommit,state -> state == \"MERGED\" and mergeCommit.oid == mergeSha (or mergedAt != null); mismatch -> blocked re-check (F-26/F-35)."
+  },
+  "approvals": {
+    "scopeEnum": [
+      "spec+boundaries",
+      "acceptance",
+      "merge",
+      "visibility",
+      "run-permission",
+      "findings-decision",
+      "limit-exhausted",
+      "question",
+      "blocked-exit",
+      "checks-coverage"
+    ],
+    "bindings": {
+      "acceptance": [
+        "acceptedCommitSha",
+        "snapshotHash"
+      ],
+      "blocked-exit": [
+        "snapshotHash"
+      ],
+      "findings-decisions": [
+        "snapshotHash"
+      ],
+      "limit-exhausted": [
+        "snapshotHash"
+      ],
+      "merge": [
+        "mergeSha"
+      ],
+      "question": [
+        "snapshotHash"
+      ],
+      "run-permission": [
+        "snapshotHash"
+      ],
+      "spec-approval": [
+        "snapshotHash",
+        "specHash",
+        "testBoundariesHash"
+      ],
+      "visibility": [
+        "snapshotHash"
+      ]
+    },
+    "checksManifestEmptyApproval": "REMOVED — no approval path exists for an empty final manifest; fail-closed blocked regardless of approvals (F-16/F-31 amendment)."
+  },
+  "gateNote": "Gate kinds map to allowed approval scopes in tools: visibility->visibility; question->question|blocked-exit; approval->spec+boundaries; acceptance->acceptance; merge->merge; limit-exhausted->limit-exhausted; findings-decision/verification->human event only. The tool rejects kind/scope/decision/option/evidence conflicts (F2/F5/F6).",
+  "stage": {
+    "enum": [
+      "init",
+      "plan",
+      "review-spec",
+      "spec-approval",
+      "implement",
+      "checks",
+      "acceptance",
+      "review-code",
+      "resolve",
+      "finalize",
+      "merge",
+      "verify",
+      "done"
+    ],
+    "note": "merge stage (F-09): human merge-SHA approval before Verify/Done; orchestrator never merges."
+  },
+  "status": {
+    "enum": [
+      "ready",
+      "running",
+      "waiting-human",
+      "stopped",
+      "blocked",
+      "completed"
+    ],
+    "note": "stopped and blocked are ACTIVE states: new /sdlc change launch forbidden in both (F-07 amendment); blocked exit only human with recorded decision (F-06)."
+  },
+  "stateDir": {
+    "note": "Absolute path captured at Init (git rev-parse --show-toplevel of the controlling checkout + '/.sdlc'), stored in state.stateDir; independent of session.move; state read/written by absolute stateDir only (F-02); stateDir contents are git-ignored in the target project (.sdlc/.gitignore + root .gitignore entries including *.tmp; F-27); temp atomic file state.json.tmp is not tracked."
+  },
+  "hashAlg": "v1 canonical json: json.dumps({...}, ensure_ascii=False, sort_keys=True, separators=(',',':'), allow_nan=False).encode('utf-8') sha256 hexdigest; version bump only to v2 with full vector recalculation (F-15). fields sets: snapshotHash {source,id,title,description,acceptanceCriteria} (source object {type,ref} first; retrievedAt excluded); specTextHash = sha256 of the specRef file UTF-8 bytes as-is (no text normalization); specHash {specRef, specTextHash, testBoundaries[], formatVersion:'v1'} with testBoundaries sorted lexicographically by codepoints, non-empty with at least one check-command boundary matching a checksManifest entry string (empty/missing testBoundaries -> spec-approval blocked, F-24); testBoundariesHash {testBoundaries[], formatVersion:'v1'} independent binding of agreed boundaries and part of specHash. This project sets specRef to docs/planning/<runId>/approval-manifest.json, a project-owned manifest that hashes proposal.md, design.md, tasks.md and every delta spec; see docs/sdlc-integration.md. acceptedCommitSha is a git SHA (product commit in worktree), not a json hash; finalizeSha recorded separately; acceptance non-invalidation requires git diff --name-only acceptedCommitSha..finalizeSha empty on paths outside .sdlc AND outside acceptance.dotIgnorePaths (project archive/report paths, F-25 archive composition); mergeSha = human-provided actual merge commit SHA verified with gh pr view --repo <origin owner/repo> --json mergeCommit,state: state == \"MERGED\" and mergeCommit.oid == mergeSha (or mergedAt != null), mismatch -> blocked re-check (F-26/F-35).",
+  "hashVector": {
+    "note": "This project has no historical slice-001 vector. The pilot recomputes the same v1 recipe on project artifacts; v2 only on algorithm change (F-15/F-24/F-36). The project planning manifest is verified by node scripts/sdlc-planning-manifest.mjs verify, which recomputes sha256 over each normative planning artifact."
+  },
+  "noExceptionsInMvp": [
+    "checks-manifest-empty (binding removed; fail-closed blocked)"
+  ],
+  "source": {
+    "currentType": "markdown",
+    "futureTypesNote": "jira/MCP etc. NOT implemented in MVP; source.type extensibility only (contract agreed by human — not revisited)."
+  },
+  "reporting": {
+    "locationRule": "Project-defined: in /sdlc each review attempt writes docs/reviews/<runId>/attempt-<N>.md (runId == OpenSpec change name), and the final project review report is docs/reviews/<runId>/final.md built from recorded human decisions; no universal report catalog, no .sdlc report dir; reportRef+reportHash in events (F-11/F-19). In the manual process docs/reviews/<change>.md remains valid."
+  }
+}

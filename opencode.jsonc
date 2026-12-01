@@ -5,5 +5,13 @@
   // Остальные права наследуются из глобального конфига.
   "permission": {
     "skill": "allow"
+  },
+  // Вход /sdlc. Канонический текст команды и весь workflow лежат в
+  // .opencode/commands/sdlc.md и .opencode/skills/sdlc-workflow/SKILL.md.
+  "commands": {
+    "sdlc": {
+      "description": "Run or resume the SDLC orchestrator (entry trigger only).",
+      "template": "Entry trigger only. Read .opencode/commands/sdlc.md, .opencode/agents/sdlc-orchestrator.md and .opencode/skills/sdlc-workflow/SKILL.md explicitly; workflow content lives only in the SKILL. $ARGUMENTS"
+    }
   }
 }

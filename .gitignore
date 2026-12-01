@@ -4,3 +4,18 @@ npm-cache
 tmp
 dist
 coverage
+
+# SDLC orchestrator runtime state (never committed)
+.sdlc/state.json
+.sdlc/events.jsonl
+.sdlc/state.lock
+.sdlc/state.json.tmp
+.sdlc/archive/
+.sdlc/telemetry/
+.sdlc/audit/
+.sdlc/migrated/
+*.tmp
+
+# Python bytecode from the SDLC tool tests
+__pycache__/
+*.pyc
