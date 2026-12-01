@@ -6,7 +6,7 @@
 
 Проверь, что все задачи действительно выполнены, решения по находкам заполнены и закоммичены, у новой спеки есть содержательный Purpose. В /sdlc решения и итоговый отчёт лежат в docs/reviews/<runId>/final.md (runId равен имени изменения). Не закрывай невыполненные задачи.
 
-Используй openspec-archive-change или openspec archive {{change_name}}. Проверь, что дельта перенесена в базовые спеки openspec/specs/, каталог изменения перемещён в openspec/changes/archive/, а в базовых спеках нет новых продуктовых требований помимо дельты. Выполни openspec validate --all --strict.
+Используй openspec-archive-change или openspec archive {{change_name}}. Проверь, что дельта перенесена в базовые спеки openspec/specs/, каталог изменения перемещён в openspec/changes/archive/, а в базовых спеках нет новых продуктовых требований помимо дельты. Выполни openspec validate --all --strict и `node scripts/sdlc-verify-base-specs.mjs verify`: проверка сверяет итоговые базовые спеки с принятой дельтой и падает на посторонних изменениях.
 
 Выполни make test, make lint, make lint-arch, make build и другие обязательные проверки. В режиме /sdlc архивирование идёт в финализационном коммите после acceptance: проверки выполняются заново на HEAD финализационного коммита, а оркестратор записывает их через state apply record_check. Не пропускай проверки и не переноси результаты с прежнего HEAD.
 

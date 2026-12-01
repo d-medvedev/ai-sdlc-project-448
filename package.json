@@ -8,6 +8,7 @@
     "preview": "vite preview --host --port 8080",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:sdlc": "node --test scripts/sdlc-integration.test.mjs",
     "lint": "oxlint && oxfmt --ignore-path=.oxfmtignore --check",
     "lint:arch": "ast-grep scan src",
     "lint:fix": "oxfmt --ignore-path=.oxfmtignore && oxlint --fix"

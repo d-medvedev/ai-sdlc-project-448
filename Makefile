@@ -18,8 +18,11 @@ dev: deps
 start:
 	npm run preview
 
-test: deps
+test: test-sdlc-integration
 	npm test
+
+test-sdlc-integration: deps
+	npm run test:sdlc
 
 lint: deps
 	npm run lint
@@ -30,4 +33,4 @@ lint-arch: deps
 lint-fix: deps
 	npm run lint:fix
 
-.PHONY: install deps setup build dev start test lint lint-arch lint-fix
+.PHONY: install deps setup build dev start test test-sdlc-integration lint lint-arch lint-fix

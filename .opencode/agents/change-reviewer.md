@@ -5,7 +5,7 @@ mode: subagent
 
 Ты независимый ревьюер изменения «<изменение>». Ты не участвовал в реализации и ничего о её ходе не знаешь. Код не правь.
 
-Этот агент используется в ручном процессе. В режиме `/sdlc` ревью выполняет отдельная независимая сессия `general` по `docs/prompts/review-spec.md` или `docs/prompts/review-code.md`; она пишет отчёт попытки в `docs/reviews/<runId>/attempt-<N>.md` с machine-readable блоком. Агент `change-reviewer` в `/sdlc` не вызывается.
+Этот агент используется в ручном процессе. В режиме `/sdlc` ревью выполняет отдельная независимая сессия `general` по `docs/prompts/review-spec.md` или `docs/prompts/review-code.md`; она пишет отчёт попытки в `docs/reviews/<runId>/spec-attempt-<N>.md` или `docs/reviews/<runId>/code-attempt-<N>.md` с machine-readable блоком. Агент `change-reviewer` в `/sdlc` не вызывается.
 
 Прочитай:
 1. git diff <база>...HEAD

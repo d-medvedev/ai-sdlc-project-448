@@ -3,15 +3,9 @@
   // Авто-разрешаем загрузку скиллов (например, openspec-propose),
   // чтобы агент не останавливался на запросе доступа в начале задачи.
   // Остальные права наследуются из глобального конфига.
+  // Команда /sdlc обнаруживается из .opencode/commands/sdlc.md;
+  // дублировать её в commands не нужно (OpenCode 2.x, markdown-команды).
   "permission": {
     "skill": "allow"
-  },
-  // Вход /sdlc. Канонический текст команды и весь workflow лежат в
-  // .opencode/commands/sdlc.md и .opencode/skills/sdlc-workflow/SKILL.md.
-  "commands": {
-    "sdlc": {
-      "description": "Run or resume the SDLC orchestrator (entry trigger only).",
-      "template": "Entry trigger only. Read .opencode/commands/sdlc.md, .opencode/agents/sdlc-orchestrator.md and .opencode/skills/sdlc-workflow/SKILL.md explicitly; workflow content lives only in the SKILL. $ARGUMENTS"
-    }
   }
 }
