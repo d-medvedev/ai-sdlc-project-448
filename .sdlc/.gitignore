@@ -1,0 +1,11 @@
+state.json
+events.jsonl
+archive/
+*.tmp
+state.json.tmp
+state.lock
+telemetry/
+audit/
+migrated/
+__pycache__/
+*.pyc
