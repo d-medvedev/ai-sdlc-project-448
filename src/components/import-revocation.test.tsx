@@ -45,6 +45,10 @@ const exportText = (): string => {
 const upload = async (text: string) => {
   const file = new File([text], "access-policy-config.json", { type: "application/json" });
   await userEvent.setup().upload(screen.getByTestId("import-input"), file);
+};
+
+const confirmImport = async () => {
+  await userEvent.setup().click(await screen.findByTestId("import-confirm"));
   await screen.findByTestId("import-status");
 };
 
@@ -116,6 +120,9 @@ describe("импорт старой конфигурации после отзы
 
     // 7. Импортируем файл, экспортированный до отзыва.
     await upload(snapshot);
+    expect(await screen.findByTestId(`import-preview-kept-${permissionId}`)).toBeInTheDocument();
+    expect(screen.queryByTestId("import-status")).not.toBeInTheDocument();
+    await confirmImport();
 
     // 8. Импорт старого снимка не отменяет уже выполненный отзыв.
     expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");

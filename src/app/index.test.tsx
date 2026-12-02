@@ -3,9 +3,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useSimulator } from "./index";
 import type {
   AccessExplanation,
+  ConfirmImportResult,
   ExplanationCheckResult,
   ExplanationItem,
+  ImportSelection,
   PermissionState,
+  PrepareImportResult,
 } from "./index";
 import { exportConfig } from "./config-file";
 import { seedConfig } from "./seed";
@@ -465,7 +468,6 @@ describe("объяснение доступа из хука", () => {
     });
   });
 });
-
 describe("импорт конфигурации", () => {
   const revokedCurrent = {
     ...seedConfig,
@@ -496,21 +498,49 @@ describe("импорт конфигурации", () => {
     ],
   };
 
+  const start = (
+    result: { current: ReturnType<typeof useSimulator> },
+    text: string,
+  ): { selection: ImportSelection; prepared: PrepareImportResult } => {
+    let selection: ImportSelection | undefined;
+    act(() => {
+      selection = result.current.beginImportSelection();
+    });
+    let prepared: PrepareImportResult | undefined;
+    act(() => {
+      prepared = result.current.prepareImport(selection as ImportSelection, text);
+    });
+    return { selection: selection as ImportSelection, prepared: prepared as PrepareImportResult };
+  };
+
+  const confirm = (
+    result: { current: ReturnType<typeof useSimulator> },
+    revision = result.current.importPreview?.revision ?? "",
+  ): ConfirmImportResult => {
+    let outcome: ConfirmImportResult | undefined;
+    act(() => {
+      outcome = result.current.confirmImport(revision);
+    });
+    return outcome as ConfirmImportResult;
+  };
+
   it("не меняет конфигурацию и хранилище при ошибке разбора", () => {
     const { result } = renderHook(() => useSimulator("Europe/Moscow"));
     const before = result.current.config;
     const broken = JSON.parse(exportConfig(seedConfig));
     broken.permissions[0].serviceId = "vault";
 
-    let importResult: unknown;
-    act(() => {
-      importResult = result.current.importJson(JSON.stringify(broken));
-    });
+    const { prepared } = start(result, JSON.stringify(broken));
 
-    expect(importResult).toEqual({
-      ok: false,
+    expect(prepared).toEqual({
+      kind: "error",
       errors: ["permissions[0]: нет сервиса «vault»"],
     });
+    expect(result.current.importState).toEqual({
+      kind: "error",
+      errors: ["permissions[0]: нет сервиса «vault»"],
+    });
+    expect(result.current.importPreview).toBeNull();
     expect(result.current.config).toBe(before);
     expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
   });
@@ -522,26 +552,262 @@ describe("импорт конфигурации", () => {
     const file = JSON.parse(exportConfig(seedConfig));
     file.permissions[0].revokedAt = "2026-12-02T10:00:00.000Z";
 
-    let importResult: unknown;
-    act(() => {
-      importResult = result.current.importJson(JSON.stringify(file));
-    });
+    const { prepared } = start(result, JSON.stringify(file));
 
-    expect(importResult).toMatchObject({ ok: false });
+    expect(prepared).toMatchObject({ kind: "error" });
     expect(result.current.config).toEqual(before);
     expect(localStorage.getItem(STORAGE_KEY)).toBe(exportConfig(revokedCurrent));
   });
 
-  it("не считает конфликт отзывов ошибкой файла", () => {
+  it("не считает конфликт отзывов ошибкой файла и не меняет данные до подтверждения", () => {
     localStorage.setItem(STORAGE_KEY, exportConfig(revokedCurrent));
     const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+    const before = result.current.config;
+    const exportBefore = result.current.exportJson();
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
 
-    let importResult: unknown;
+    const { prepared } = start(result, exportConfig(fileWithoutRevoke));
+
+    expect(prepared).toEqual({ kind: "prepared" });
+    expect(result.current.importState.kind).toBe("preview");
+    expect(result.current.importPreview?.rows.map((row) => row.kind)).toEqual(["kept"]);
+    expect(result.current.config).toBe(before);
+    expect(result.current.exportJson()).toBe(exportBefore);
+    expect(setItem).not.toHaveBeenCalled();
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(exportConfig(revokedCurrent));
+  });
+
+  it("beginImportSelection возвращает поколение и ревизию и очищает прежнее состояние", () => {
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+    start(result, "{oops");
+    expect(result.current.importState.kind).toBe("error");
+
+    let selection: ImportSelection | undefined;
     act(() => {
-      importResult = result.current.importJson(exportConfig(fileWithoutRevoke));
+      selection = result.current.beginImportSelection();
     });
 
-    expect(importResult).toMatchObject({ ok: true });
+    expect(selection).toEqual({ generation: 2, revision: "0" });
+    expect(result.current.importState).toEqual({ kind: "idle" });
+    expect(result.current.importPreview).toBeNull();
+  });
+
+  it("prepareImport сохраняет ожидающий файл, не вызывая replace и saveConfig", () => {
+    const imported = { ...seedConfig, permissions: [seedConfig.permissions[4]] };
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+
+    const { prepared } = start(result, exportConfig(imported));
+
+    expect(prepared).toEqual({ kind: "prepared" });
+    expect(result.current.importState).toMatchObject({ kind: "preview", incoming: imported });
+    expect(result.current.config).toEqual(seedConfig);
+    expect(setItem).not.toHaveBeenCalled();
+  });
+
+  it("confirmImport применяет результат, сохраняет один раз и отдаёт поправки", () => {
+    const imported = { ...seedConfig, permissions: [seedConfig.permissions[4]] };
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+
+    start(result, exportConfig(imported));
+    const outcome = confirm(result);
+
+    expect(outcome).toEqual({ kind: "applied", corrections: [] });
+    expect(result.current.importState).toEqual({ kind: "confirmed", corrections: [] });
+    expect(result.current.importPreview).toBeNull();
+    expect(result.current.config).toEqual(imported);
+    expect(setItem).toHaveBeenCalledTimes(1);
+    expect(setItem).toHaveBeenCalledWith(STORAGE_KEY, exportConfig(imported));
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(exportConfig(imported));
+  });
+
+  it("cancelImport очищает ожидающий файл и не откатывает выданное разрешение", () => {
+    const imported = { ...seedConfig, permissions: [seedConfig.permissions[4]] };
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+    start(result, exportConfig(imported));
+    act(() => {
+      result.current.grantPermission({ type: "user", id: "vera" }, "ledger");
+    });
+    const afterGrant = result.current.config;
+    const snapshot = localStorage.getItem(STORAGE_KEY);
+
+    act(() => {
+      result.current.cancelImport();
+    });
+
+    expect(result.current.importState).toEqual({ kind: "idle" });
+    expect(result.current.importPreview).toBeNull();
+    expect(result.current.config).toEqual(afterGrant);
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(snapshot);
+  });
+
+  it("пересчитывает строки и выставляет currentChanged после изменения конфигурации", () => {
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+    start(result, exportConfig(seedConfig));
+
+    expect(result.current.importPreview?.isEmpty).toBe(true);
+    expect(result.current.importPreview?.currentChanged).toBe(false);
+
+    act(() => {
+      result.current.removePermission("p3");
+    });
+
+    expect(result.current.importPreview?.rows).toMatchObject([
+      { kind: "added", permissionId: "p3" },
+    ]);
+    expect(result.current.importPreview?.currentChanged).toBe(true);
+  });
+
+  it("отзыв временного разрешения при открытом предпросмотре даёт kept и уведомление", () => {
+    const temporary = {
+      ...seedConfig,
+      permissions: [
+        {
+          id: "p3",
+          subject: { type: "user" as const, id: "boris" as const },
+          serviceId: "repository",
+          validFrom: "2026-12-02T06:00:00.000Z",
+          validUntil: "2026-12-02T15:00:00.000Z",
+        },
+      ],
+    };
+    localStorage.setItem(STORAGE_KEY, exportConfig(temporary));
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+    start(result, exportConfig(temporary));
+    expect(result.current.importPreview?.isEmpty).toBe(true);
+
+    act(() => {
+      result.current.revokePermission("p3", "2026-12-02T12:00");
+    });
+
+    expect(result.current.importPreview?.rows).toMatchObject([
+      { kind: "kept", permissionId: "p3" },
+    ]);
+    expect(result.current.importPreview?.currentChanged).toBe(true);
+  });
+
+  it("отклоняет устаревшую ревизию и применяет актуальную", () => {
+    const imported = { ...seedConfig, permissions: [seedConfig.permissions[4]] };
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+    start(result, exportConfig(imported));
+    const staleRevision = result.current.importPreview?.revision ?? "";
+
+    act(() => {
+      result.current.removePermission("p3");
+    });
+    const afterChange = result.current.config;
+    const storageAfterChange = localStorage.getItem(STORAGE_KEY);
+    const outcome = confirm(result, staleRevision);
+
+    expect(outcome).toEqual({ kind: "stale" });
+    expect(result.current.config).toEqual(afterChange);
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(storageAfterChange);
+    expect(result.current.importPreview).not.toBeNull();
+
+    const applied = confirm(result);
+
+    expect(applied).toMatchObject({ kind: "applied" });
+    expect(result.current.config).toEqual(imported);
+  });
+
+  it("игнорирует результат старого поколения и не воскрешает отменённый предпросмотр", () => {
+    const imported = { ...seedConfig, permissions: [seedConfig.permissions[4]] };
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+    let first: ImportSelection | undefined;
+    act(() => {
+      first = result.current.beginImportSelection();
+    });
+    let second: ImportSelection | undefined;
+    act(() => {
+      second = result.current.beginImportSelection();
+    });
+
+    let ignored: PrepareImportResult | undefined;
+    act(() => {
+      ignored = result.current.prepareImport(first as ImportSelection, exportConfig(imported));
+    });
+    expect(ignored).toEqual({ kind: "ignored" });
+    expect(result.current.importState).toEqual({ kind: "idle" });
+
+    act(() => {
+      result.current.prepareImport(second as ImportSelection, exportConfig(imported));
+    });
+    expect(result.current.importPreview?.isEmpty).toBe(false);
+
+    let cancelled: ImportSelection | undefined;
+    act(() => {
+      cancelled = result.current.beginImportSelection();
+    });
+    act(() => {
+      result.current.cancelImport();
+    });
+    let afterCancel: PrepareImportResult | undefined;
+    act(() => {
+      afterCancel = result.current.prepareImport(
+        cancelled as ImportSelection,
+        exportConfig(imported),
+      );
+    });
+    expect(afterCancel).toEqual({ kind: "ignored" });
+    expect(result.current.importState).toEqual({ kind: "idle" });
+  });
+
+  it("захватывает ревизию в начале выбора, а не при завершении чтения", () => {
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+    let selection: ImportSelection | undefined;
+    act(() => {
+      selection = result.current.beginImportSelection();
+    });
+    act(() => {
+      result.current.grantPermission({ type: "user", id: "vera" }, "ledger");
+    });
+
+    act(() => {
+      result.current.prepareImport(selection as ImportSelection, exportConfig(seedConfig));
+    });
+
+    expect(result.current.importPreview?.currentChanged).toBe(true);
+    const outcome = confirm(result);
+    expect(outcome).toMatchObject({ kind: "applied" });
+  });
+
+  it("ошибка localStorage.setItem не отменяет подтверждение и не пробрасывается", () => {
+    const imported = { ...seedConfig, permissions: [seedConfig.permissions[4]] };
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("quota");
+    });
+
+    start(result, exportConfig(imported));
+    const outcome = confirm(result);
+
+    expect(outcome).toMatchObject({ kind: "applied" });
+    expect(result.current.importState.kind).toBe("confirmed");
+    expect(result.current.config).toEqual(imported);
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+  });
+
+  it("смена evaluation-time не меняет предпросмотр и не применяет файл", () => {
+    const imported = { ...seedConfig, permissions: [seedConfig.permissions[4]] };
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+    start(result, exportConfig(imported));
+    const revision = result.current.importPreview?.revision;
+    const before = result.current.config;
+
+    act(() => result.current.setEvaluationTime("2026-12-01T10:00"));
+
+    expect(result.current.evaluationTime).toBe("2026-12-01T10:00");
+    expect(result.current.importPreview?.revision).toBe(revision);
+    expect(result.current.importPreview?.currentChanged).toBe(false);
+    expect(result.current.config).toBe(before);
+  });
+
+  it("в состоянии idle подтверждение не применяет файл", () => {
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+
+    expect(confirm(result, "0:0")).toEqual({ kind: "stale" });
+    expect(result.current.config).toEqual(seedConfig);
   });
 });
 
@@ -551,12 +817,19 @@ describe("успешный импорт без конфликтов", () => {
     const { result } = renderHook(() => useSimulator("Europe/Moscow"));
     const setItem = vi.spyOn(Storage.prototype, "setItem");
 
-    let importResult: unknown;
+    let selection: ImportSelection | undefined;
     act(() => {
-      importResult = result.current.importJson(exportConfig(imported));
+      selection = result.current.beginImportSelection();
+    });
+    act(() => {
+      result.current.prepareImport(selection as ImportSelection, exportConfig(imported));
+    });
+    let outcome: ConfirmImportResult | undefined;
+    act(() => {
+      outcome = result.current.confirmImport(result.current.importPreview?.revision ?? "");
     });
 
-    expect(importResult).toEqual({ ok: true });
+    expect(outcome).toEqual({ kind: "applied", corrections: [] });
     expect(result.current.config).toEqual(imported);
     expect(setItem).toHaveBeenCalledTimes(1);
     expect(setItem).toHaveBeenCalledWith(STORAGE_KEY, exportConfig(imported));
@@ -579,6 +852,24 @@ describe("импорт с сохранённым отзывом", () => {
     permissions: [permission],
   });
 
+  const importAndConfirm = (
+    result: { current: ReturnType<typeof useSimulator> },
+    text: string,
+  ): ConfirmImportResult => {
+    let selection: ImportSelection | undefined;
+    act(() => {
+      selection = result.current.beginImportSelection();
+    });
+    act(() => {
+      result.current.prepareImport(selection as ImportSelection, text);
+    });
+    let outcome: ConfirmImportResult | undefined;
+    act(() => {
+      outcome = result.current.confirmImport(result.current.importPreview?.revision ?? "");
+    });
+    return outcome as ConfirmImportResult;
+  };
+
   it("возвращает готовый текст поправки и сохраняет скорректированную конфигурацию", () => {
     localStorage.setItem(
       STORAGE_KEY,
@@ -586,13 +877,10 @@ describe("импорт с сохранённым отзывом", () => {
     );
     const { result } = renderHook(() => useSimulator("Europe/Moscow"));
 
-    let importResult: unknown;
-    act(() => {
-      importResult = result.current.importJson(exportConfig(withPermission(annaRepository("p9"))));
-    });
+    const outcome = importAndConfirm(result, exportConfig(withPermission(annaRepository("p9"))));
 
-    expect(importResult).toEqual({
-      ok: true,
+    expect(outcome).toEqual({
+      kind: "applied",
       corrections: [
         {
           permissionId: "p9",
@@ -600,6 +888,7 @@ describe("импорт с сохранённым отзывом", () => {
         },
       ],
     });
+    expect(result.current.importState).toMatchObject({ kind: "confirmed" });
     expect(result.current.config.permissions).toEqual([
       annaRepository("p9", "2026-12-02T09:00:00.000Z"),
     ]);
@@ -623,13 +912,10 @@ describe("импорт с сохранённым отзывом", () => {
     localStorage.setItem(STORAGE_KEY, exportConfig(current));
     const { result } = renderHook(() => useSimulator("Europe/Moscow"));
 
-    let importResult: unknown;
-    act(() => {
-      importResult = result.current.importJson(exportConfig(file));
-    });
+    const outcome = importAndConfirm(result, exportConfig(file));
 
-    expect(importResult).toEqual({
-      ok: true,
+    expect(outcome).toEqual({
+      kind: "applied",
       corrections: [
         {
           permissionId: "g9",
@@ -646,14 +932,12 @@ describe("импорт с сохранённым отзывом", () => {
     );
     const { result } = renderHook(() => useSimulator("Europe/Moscow"));
 
-    let importResult: unknown;
-    act(() => {
-      importResult = result.current.importJson(
-        exportConfig(withPermission(annaRepository("p9", "2026-12-02T09:00:00.000Z"))),
-      );
-    });
+    const outcome = importAndConfirm(
+      result,
+      exportConfig(withPermission(annaRepository("p9", "2026-12-02T09:00:00.000Z"))),
+    );
 
-    expect(importResult).toEqual({ ok: true });
+    expect(outcome).toEqual({ kind: "applied", corrections: [] });
     expect(result.current.config.permissions).toEqual([
       annaRepository("p9", "2026-12-02T09:00:00.000Z"),
     ]);
@@ -667,27 +951,19 @@ describe("импорт с сохранённым отзывом", () => {
     const { result } = renderHook(() => useSimulator("Europe/Moscow"));
     const snapshot = exportConfig(withPermission(annaRepository("p9")));
 
-    let first: unknown;
-    act(() => {
-      first = result.current.importJson(snapshot);
-    });
+    const first = importAndConfirm(result, snapshot);
     const firstConfig = result.current.config;
-    let second: unknown;
-    act(() => {
-      second = result.current.importJson(snapshot);
-    });
+    const second = importAndConfirm(result, snapshot);
 
     expect(second).toEqual(first);
     expect(result.current.config).toEqual(firstConfig);
 
-    let later: unknown;
-    act(() => {
-      later = result.current.importJson(
-        exportConfig(withPermission(annaRepository("p9", "2026-12-02T10:00:00.000Z"))),
-      );
-    });
+    const later = importAndConfirm(
+      result,
+      exportConfig(withPermission(annaRepository("p9", "2026-12-02T10:00:00.000Z"))),
+    );
 
-    expect(later).toMatchObject({ ok: true });
+    expect(later).toMatchObject({ kind: "applied" });
     expect(result.current.config.permissions).toEqual([
       annaRepository("p9", "2026-12-02T09:00:00.000Z"),
     ]);
@@ -702,12 +978,19 @@ describe("ошибка хранилища при импорте", () => {
       throw new Error("quota");
     });
 
-    let importResult: unknown;
+    let selection: ImportSelection | undefined;
     act(() => {
-      importResult = result.current.importJson(exportConfig(imported));
+      selection = result.current.beginImportSelection();
+    });
+    act(() => {
+      result.current.prepareImport(selection as ImportSelection, exportConfig(imported));
+    });
+    let outcome: ConfirmImportResult | undefined;
+    act(() => {
+      outcome = result.current.confirmImport(result.current.importPreview?.revision ?? "");
     });
 
-    expect(importResult).toEqual({ ok: true });
+    expect(outcome).toMatchObject({ kind: "applied" });
     expect(result.current.config).toEqual(imported);
     expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
   });

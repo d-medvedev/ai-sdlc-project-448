@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "change": "import-preview",
+  "algorithm": "sha256",
+  "taskNormalization": "checkbox-v1",
+  "generatedAt": "2026-12-02T15:09:47.444Z",
+  "artifacts": [
+    {
+      "path": "openspec/changes/import-preview/design.md",
+      "sha256": "2eb2b623f80017bab5bb5cfcc0def34e9cf26a625df10e11c39206acc57aa362"
+    },
+    {
+      "path": "openspec/changes/import-preview/proposal.md",
+      "sha256": "5a4e96c8c20a1f04091430d55dc50e479cc256bccf42bd49de539a513ec2a9f4"
+    },
+    {
+      "path": "openspec/changes/import-preview/specs/config-import/spec.md",
+      "sha256": "1e18cfa4f3da5ea5acbc9fa256b7e84a8ebc28e9ef2478b23ffcbaa3e77f0bb9"
+    },
+    {
+      "path": "openspec/changes/import-preview/specs/import-preview/spec.md",
+      "sha256": "fac904b179446e18ffcf35c3434b63d88768c60a03838b3e8f165f36edd856c1"
+    },
+    {
+      "path": "openspec/changes/import-preview/specs/temporary-permissions/spec.md",
+      "sha256": "4ef819f6f14a84376bf89e006e32bb1c3bd701ab2b20b0975b8d293ddbc378af"
+    },
+    {
+      "path": "openspec/changes/import-preview/tasks.md",
+      "sha256": "31a8ac255d5d8766a87135fb9294bba1ad72e1c29a499f66171f52e5267965bd"
+    }
+  ],
+  "aggregateSha256": "69419c1bc19794b0b8cebda1cf34c459da24aa13bab5d4f5393676b0b61480dd"
+}
