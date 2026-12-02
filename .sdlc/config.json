@@ -77,7 +77,7 @@
     ]
   },
   "models": {
-    "planning": "ollama-cloud/glm-5.3",
+    "planning": "ollama-cloud/deepseek-v4.1-flash:1017",
     "implementation": "ollama-cloud/deepseek-v4.1-flash:1017",
     "review": "ollama-cloud/deepseek-v4.1-flash:1017",
     "orchestrator": "ollama-cloud/deepseek-v4.1-flash:1017 (actual launch model; recorded at launch from session metadata when available, otherwise orchestratorUnconfirmed — F-20; instructive, not enforceable headless)"
