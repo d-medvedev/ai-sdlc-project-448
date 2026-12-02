@@ -7,7 +7,9 @@ import type {
   ExplanationItem,
   PermissionState,
 } from "./index";
+import { exportConfig } from "./config-file";
 import { seedConfig } from "./seed";
+import { STORAGE_KEY } from "./storage";
 
 const asExplanation = (result: ExplanationCheckResult): AccessExplanation | null =>
   "error" in result ? null : result;
@@ -17,6 +19,7 @@ const statusesOf = (items: ExplanationItem[]): PermissionState[] =>
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe("состояние момента расчёта", () => {
@@ -460,5 +463,252 @@ describe("объяснение доступа из хука", () => {
         { kind: "group", permissionId: "p2", groupId: "accounting", status: "active" },
       ],
     });
+  });
+});
+
+describe("импорт конфигурации", () => {
+  const revokedCurrent = {
+    ...seedConfig,
+    permissions: [
+      {
+        id: "p7",
+        subject: { type: "user" as const, id: "anna" as const },
+        serviceId: "repository",
+        validFrom: "2026-12-02T06:00:00.000Z",
+        validUntil: "2026-12-02T15:00:00.000Z",
+        revokedAt: "2026-12-02T09:00:00.000Z",
+      },
+      ...seedConfig.permissions,
+    ],
+  };
+
+  const fileWithoutRevoke = {
+    ...seedConfig,
+    permissions: [
+      {
+        id: "p9",
+        subject: { type: "user" as const, id: "anna" as const },
+        serviceId: "repository",
+        validFrom: "2026-12-02T06:00:00.000Z",
+        validUntil: "2026-12-02T15:00:00.000Z",
+      },
+      ...seedConfig.permissions,
+    ],
+  };
+
+  it("не меняет конфигурацию и хранилище при ошибке разбора", () => {
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+    const before = result.current.config;
+    const broken = JSON.parse(exportConfig(seedConfig));
+    broken.permissions[0].serviceId = "vault";
+
+    let importResult: unknown;
+    act(() => {
+      importResult = result.current.importJson(JSON.stringify(broken));
+    });
+
+    expect(importResult).toEqual({
+      ok: false,
+      errors: ["permissions[0]: нет сервиса «vault»"],
+    });
+    expect(result.current.config).toBe(before);
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+  });
+
+  it("не применяет поправки, если файл отвергнут из-за revokedAt у постоянного", () => {
+    localStorage.setItem(STORAGE_KEY, exportConfig(revokedCurrent));
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+    const before = result.current.config;
+    const file = JSON.parse(exportConfig(seedConfig));
+    file.permissions[0].revokedAt = "2026-12-02T10:00:00.000Z";
+
+    let importResult: unknown;
+    act(() => {
+      importResult = result.current.importJson(JSON.stringify(file));
+    });
+
+    expect(importResult).toMatchObject({ ok: false });
+    expect(result.current.config).toEqual(before);
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(exportConfig(revokedCurrent));
+  });
+
+  it("не считает конфликт отзывов ошибкой файла", () => {
+    localStorage.setItem(STORAGE_KEY, exportConfig(revokedCurrent));
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+
+    let importResult: unknown;
+    act(() => {
+      importResult = result.current.importJson(exportConfig(fileWithoutRevoke));
+    });
+
+    expect(importResult).toMatchObject({ ok: true });
+  });
+});
+
+describe("успешный импорт без конфликтов", () => {
+  it("заменяет конфигурацию, сохраняет её один раз и не возвращает поправки", () => {
+    const imported = { ...seedConfig, permissions: [seedConfig.permissions[4]] };
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+
+    let importResult: unknown;
+    act(() => {
+      importResult = result.current.importJson(exportConfig(imported));
+    });
+
+    expect(importResult).toEqual({ ok: true });
+    expect(result.current.config).toEqual(imported);
+    expect(setItem).toHaveBeenCalledTimes(1);
+    expect(setItem).toHaveBeenCalledWith(STORAGE_KEY, exportConfig(imported));
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(exportConfig(imported));
+  });
+});
+
+describe("импорт с сохранённым отзывом", () => {
+  const annaRepository = (id: string, revokedAt?: string) => ({
+    id,
+    subject: { type: "user" as const, id: "anna" },
+    serviceId: "repository",
+    validFrom: "2026-12-02T06:00:00.000Z",
+    validUntil: "2026-12-02T15:00:00.000Z",
+    revokedAt,
+  });
+
+  const withPermission = (permission: ReturnType<typeof annaRepository>) => ({
+    ...seedConfig,
+    permissions: [permission],
+  });
+
+  it("возвращает готовый текст поправки и сохраняет скорректированную конфигурацию", () => {
+    localStorage.setItem(
+      STORAGE_KEY,
+      exportConfig(withPermission(annaRepository("p7", "2026-12-02T09:00:00.000Z"))),
+    );
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+
+    let importResult: unknown;
+    act(() => {
+      importResult = result.current.importJson(exportConfig(withPermission(annaRepository("p9"))));
+    });
+
+    expect(importResult).toEqual({
+      ok: true,
+      corrections: [
+        {
+          permissionId: "p9",
+          text: "Анна Белова: «Репозиторий», отзыв 02.12.2026, 12:00 UTC+03:00 (Europe/Moscow)",
+        },
+      ],
+    });
+    expect(result.current.config.permissions).toEqual([
+      annaRepository("p9", "2026-12-02T09:00:00.000Z"),
+    ]);
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(exportConfig(result.current.config));
+  });
+
+  it("называет группу в тексте поправки", () => {
+    const groupPermission = (id: string, revokedAt?: string) => ({
+      id,
+      subject: { type: "group" as const, id: "support" },
+      serviceId: "mail",
+      validFrom: "2026-12-02T06:00:00.000Z",
+      validUntil: "2026-12-02T15:00:00.000Z",
+      revokedAt,
+    });
+    const current = {
+      ...seedConfig,
+      permissions: [groupPermission("g1", "2026-12-02T09:00:00.000Z")],
+    };
+    const file = { ...seedConfig, permissions: [groupPermission("g9")] };
+    localStorage.setItem(STORAGE_KEY, exportConfig(current));
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+
+    let importResult: unknown;
+    act(() => {
+      importResult = result.current.importJson(exportConfig(file));
+    });
+
+    expect(importResult).toEqual({
+      ok: true,
+      corrections: [
+        {
+          permissionId: "g9",
+          text: "Группа «Поддержка»: «Почта», отзыв 02.12.2026, 12:00 UTC+03:00 (Europe/Moscow)",
+        },
+      ],
+    });
+  });
+
+  it("не возвращает поправку, если файл содержит более ранний отзыв", () => {
+    localStorage.setItem(
+      STORAGE_KEY,
+      exportConfig(withPermission(annaRepository("p7", "2026-12-02T10:00:00.000Z"))),
+    );
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+
+    let importResult: unknown;
+    act(() => {
+      importResult = result.current.importJson(
+        exportConfig(withPermission(annaRepository("p9", "2026-12-02T09:00:00.000Z"))),
+      );
+    });
+
+    expect(importResult).toEqual({ ok: true });
+    expect(result.current.config.permissions).toEqual([
+      annaRepository("p9", "2026-12-02T09:00:00.000Z"),
+    ]);
+  });
+
+  it("повторный импорт даёт те же данные, а более поздний отзыв не заменяет сохранённый", () => {
+    localStorage.setItem(
+      STORAGE_KEY,
+      exportConfig(withPermission(annaRepository("p7", "2026-12-02T09:00:00.000Z"))),
+    );
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+    const snapshot = exportConfig(withPermission(annaRepository("p9")));
+
+    let first: unknown;
+    act(() => {
+      first = result.current.importJson(snapshot);
+    });
+    const firstConfig = result.current.config;
+    let second: unknown;
+    act(() => {
+      second = result.current.importJson(snapshot);
+    });
+
+    expect(second).toEqual(first);
+    expect(result.current.config).toEqual(firstConfig);
+
+    let later: unknown;
+    act(() => {
+      later = result.current.importJson(
+        exportConfig(withPermission(annaRepository("p9", "2026-12-02T10:00:00.000Z"))),
+      );
+    });
+
+    expect(later).toMatchObject({ ok: true });
+    expect(result.current.config.permissions).toEqual([
+      annaRepository("p9", "2026-12-02T09:00:00.000Z"),
+    ]);
+  });
+});
+
+describe("ошибка хранилища при импорте", () => {
+  it("не отменяет импорт и не пробрасывает исключение", () => {
+    const imported = { ...seedConfig, permissions: [seedConfig.permissions[4]] };
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("quota");
+    });
+
+    let importResult: unknown;
+    act(() => {
+      importResult = result.current.importJson(exportConfig(imported));
+    });
+
+    expect(importResult).toEqual({ ok: true });
+    expect(result.current.config).toEqual(imported);
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
   });
 });
