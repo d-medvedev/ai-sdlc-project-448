@@ -182,6 +182,35 @@ describe("предпросмотр импорта", () => {
     expect(screen.queryByTestId("import-preview-empty")).not.toBeInTheDocument();
   });
 
+  it("печатает имена сущностей без внутренних идентификаторов", async () => {
+    renderHarness();
+    const incoming: Config = {
+      ...seedConfig,
+      users: seedConfig.users.map((user) =>
+        user.id === "boris" ? { ...user, groupIds: [] } : user,
+      ),
+      groups: [
+        seedConfig.groups[0],
+        { ...seedConfig.groups[1], name: "Разработка 2" },
+        { id: "finance", name: "Финансы" },
+      ],
+      permissions: seedConfig.permissions.filter(({ id }) => id !== "p5"),
+    };
+
+    await upload(exportConfig(incoming));
+    await screen.findByTestId("import-preview-groups");
+
+    expect(screen.getByTestId("import-preview-groups")).toHaveTextContent(
+      "Группы: добавлено — Финансы; удалено — Поддержка; изменено — Разработка → Разработка 2",
+    );
+    expect(screen.getByTestId("import-preview-users")).toHaveTextContent(
+      "Пользователи: изменено — Борис Каримов (состав групп)",
+    );
+    expect(screen.getByTestId("import-preview-groups").textContent).not.toMatch(
+      /support|development|finance/,
+    );
+  });
+
   it("ошибочный файл очищает предпросмотр, следующий корректный убирает ошибку", async () => {
     renderHarness();
     await upload(exportConfig(fileWithPermissions([seedConfig.permissions[4]])));

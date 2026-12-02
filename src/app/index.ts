@@ -266,13 +266,23 @@ const describePreviewPermission = (
 };
 
 const entityCaption = (change: EntityChange, kind: PreviewEntitySummary["kind"]): string => {
-  if (kind === "users" && change.beforeName === change.afterName) {
-    return `${change.afterName ?? change.id} (состав групп)`;
+  const name = change.afterName ?? change.beforeName;
+  if (
+    change.beforeName !== undefined &&
+    change.afterName !== undefined &&
+    change.beforeName !== change.afterName
+  ) {
+    return `${change.beforeName} → ${change.afterName}`;
   }
-  if (change.beforeName !== change.afterName) {
-    return `${change.beforeName ?? change.id} → ${change.afterName ?? change.id}`;
+  if (
+    kind === "users" &&
+    change.beforeGroupIds !== undefined &&
+    change.afterGroupIds !== undefined &&
+    change.beforeName === change.afterName
+  ) {
+    return `${name ?? change.id} (состав групп)`;
   }
-  return change.afterName ?? change.beforeName ?? change.id;
+  return name ?? change.id;
 };
 
 const ENTITY_LABEL: Record<PreviewEntitySummary["kind"], string> = {
