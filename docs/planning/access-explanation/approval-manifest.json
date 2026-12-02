@@ -3,28 +3,28 @@
   "change": "access-explanation",
   "algorithm": "sha256",
   "taskNormalization": "checkbox-v1",
-  "generatedAt": "2026-12-02T00:53:10.733Z",
+  "generatedAt": "2026-12-02T01:20:02.542Z",
   "artifacts": [
     {
       "path": "openspec/changes/access-explanation/design.md",
-      "sha256": "32ae0b8b1da86fa520d488dfd02791273bcdd914373e7bda2ea171e6f7cfa77e"
+      "sha256": "6211181f70ac09e9b312c80a3c1ce2b4ccd8fbfd36a34fad46456551ed8679a9"
     },
     {
       "path": "openspec/changes/access-explanation/proposal.md",
-      "sha256": "cdd1e495193d0ed5817d2246b0ea80035b9156d76b1b262cbc9da866ce2e3eab"
+      "sha256": "777005075e129d56407055fb081ffae47e56e2378ee1d2a77b34cb2737a27daf"
     },
     {
       "path": "openspec/changes/access-explanation/specs/access-calculation/spec.md",
-      "sha256": "c7c62475b6a8b6261a0ae06c6d383a9931c982439205480f608e2096d825a0fa"
+      "sha256": "e6010aa5295cd2896327b4711e548cc83005b7617e652d4f9084c18934015950"
     },
     {
       "path": "openspec/changes/access-explanation/specs/access-explanation/spec.md",
-      "sha256": "4ee7884794b11302a700ac7712bcda09894ecd535676e20c2c96035e473969df"
+      "sha256": "5aeaad166cae2b0667a16ad86ee2713f61784cc0eea1534d4080094420deb2f5"
     },
     {
       "path": "openspec/changes/access-explanation/tasks.md",
-      "sha256": "c3ba2a3df5c72b5811e15f834aa1dfcc46d4693101928c9bc2f75d22447df55b"
+      "sha256": "0d68f31f88e9cd2f19717f3b52c54fcd4839deb95f437bbae14004d9923dc44e"
     }
   ],
-  "aggregateSha256": "049a47cf5bdd67026622cf95699771d50e5b45f16b30539d53d8db95c688b9fe"
+  "aggregateSha256": "f002db9b2b238216a2f82de4bbe4a1e953aac91f689f11f319e929912973e8e0"
 }
