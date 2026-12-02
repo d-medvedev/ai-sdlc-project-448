@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "change": "import-revocation",
+  "algorithm": "sha256",
+  "taskNormalization": "checkbox-v1",
+  "generatedAt": "2026-12-02T12:27:02.258Z",
+  "artifacts": [
+    {
+      "path": "openspec/changes/import-revocation/design.md",
+      "sha256": "afcc760acb4b9e6c11cda9effc153b815a621a492bd7bc0f6093123b26197731"
+    },
+    {
+      "path": "openspec/changes/import-revocation/proposal.md",
+      "sha256": "bc6c42d80225ecb358331f7ee6cbde11e9d69ca9a7cebb04268d5bb50d36047c"
+    },
+    {
+      "path": "openspec/changes/import-revocation/specs/config-import/spec.md",
+      "sha256": "97a995863f85680a69d89356a24b5f8f6ccaabae9f6289e8d6433f6ca7309b0d"
+    },
+    {
+      "path": "openspec/changes/import-revocation/tasks.md",
+      "sha256": "e6260045e583888d4b4a0273650ff0aa6d36608f75363459d4930b7118306005"
+    }
+  ],
+  "aggregateSha256": "f4f8a26c2e6bcdd4c5f3745dd1f116fffc4437a5100e3d7e5574111dd665ace6"
+}
