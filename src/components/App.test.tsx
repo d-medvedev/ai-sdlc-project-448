@@ -6,7 +6,7 @@ import { exportConfig } from "../app/config-file";
 import { seedConfig } from "../app/seed";
 import { STORAGE_KEY } from "../app/storage";
 import { formatLocalDateTime } from "../app/time";
-import type { Config } from "../app";
+import type { Config, Permission } from "../app";
 import { App } from "./App";
 
 const renderApp = (timeZone?: string) =>
@@ -974,5 +974,206 @@ describe("строки объяснения", () => {
     ]) {
       expect(screen.getByTestId(testId)).toBeInTheDocument();
     }
+  });
+});
+
+describe("импорт и сохранённые отзывы", () => {
+  const annaRepository = (id: string, revokedAt?: string) => ({
+    id,
+    subject: { type: "user" as const, id: "anna" },
+    serviceId: "repository",
+    validFrom: "2026-12-02T06:00:00.000Z",
+    validUntil: "2026-12-02T15:00:00.000Z",
+    revokedAt,
+  });
+
+  const groupMail = (id: string, revokedAt?: string) => ({
+    id,
+    subject: { type: "group" as const, id: "support" },
+    serviceId: "mail",
+    validFrom: "2026-12-02T06:00:00.000Z",
+    validUntil: "2026-12-02T15:00:00.000Z",
+    revokedAt,
+  });
+
+  const withPermission = (permission: Permission) => ({
+    ...seedConfig,
+    permissions: [permission],
+  });
+
+  it("после импорта без поправок показывает статус и не показывает блок поправок", async () => {
+    renderApp(MOSCOW);
+    await upload(exportConfig({ ...seedConfig, permissions: [seedConfig.permissions[4]] }));
+
+    expect(await screen.findByTestId("import-status")).toHaveTextContent("Конфигурация заменена");
+    expect(screen.queryByTestId("import-corrections")).not.toBeInTheDocument();
+  });
+
+  it("показывает заголовок и точный текст сохранённого отзыва", async () => {
+    renderMoscowWith(withPermission(annaRepository("p7", "2026-12-02T09:00:00.000Z")));
+    await upload(exportConfig(withPermission(annaRepository("p9"))));
+    await screen.findByTestId("import-status");
+
+    expect(screen.getByTestId("import-corrections")).toHaveTextContent(
+      "Отзывы сохранены при импорте",
+    );
+    expect(screen.getByTestId("import-correction-p9")).toHaveTextContent(
+      "Анна Белова: «Репозиторий», отзыв 02.12.2026, 12:00 UTC+03:00 (Europe/Moscow)",
+    );
+  });
+
+  it("называет группу в поправке", async () => {
+    renderMoscowWith(withPermission(groupMail("g1", "2026-12-02T09:00:00.000Z")));
+    await upload(exportConfig(withPermission(groupMail("g9"))));
+    await screen.findByTestId("import-status");
+
+    expect(screen.getByTestId("import-correction-g9")).toHaveTextContent(
+      "Группа «Поддержка»: «Почта», отзыв 02.12.2026, 12:00 UTC+03:00 (Europe/Moscow)",
+    );
+  });
+
+  it("не показывает блок, если в файле более ранний отзыв", async () => {
+    renderMoscowWith(withPermission(annaRepository("p7", "2026-12-02T10:00:00.000Z")));
+    await upload(exportConfig(withPermission(annaRepository("p9", "2026-12-02T09:00:00.000Z"))));
+    await screen.findByTestId("import-status");
+
+    expect(screen.queryByTestId("import-corrections")).not.toBeInTheDocument();
+  });
+});
+
+describe("импорт с поправками и ошибками", () => {
+  const annaRepository = (id: string, revokedAt?: string) => ({
+    id,
+    subject: { type: "user" as const, id: "anna" },
+    serviceId: "repository",
+    validFrom: "2026-12-02T06:00:00.000Z",
+    validUntil: "2026-12-02T15:00:00.000Z",
+    revokedAt,
+  });
+
+  const withPermission = (permission: Permission) => ({
+    ...seedConfig,
+    permissions: [permission],
+  });
+
+  const renderRevokedAnna = () =>
+    renderMoscowWith(withPermission(annaRepository("p7", "2026-12-02T09:00:00.000Z")));
+
+  it("после ошибки скрывает статус и поправки, не меняя конфигурацию и хранилище", async () => {
+    renderRevokedAnna();
+    await upload(exportConfig(withPermission(annaRepository("p9"))));
+    await screen.findByTestId("import-corrections");
+    const afterImport = localStorage.getItem(STORAGE_KEY);
+
+    await upload("{oops");
+
+    expect(await screen.findByTestId("import-error")).toHaveTextContent(
+      "Файл не принят, конфигурация осталась прежней",
+    );
+    expect(screen.queryByTestId("import-status")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("import-corrections")).not.toBeInTheDocument();
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(afterImport);
+    expect(screen.getByTestId("permission-item-p9")).toBeInTheDocument();
+  });
+
+  it("повторный успешный импорт убирает ошибку и старый блок поправок", async () => {
+    renderRevokedAnna();
+    await upload(exportConfig(withPermission(annaRepository("p9"))));
+    await screen.findByTestId("import-corrections");
+    await upload("{oops");
+    await screen.findByTestId("import-error");
+
+    await upload(exportConfig(withPermission(annaRepository("p9", "2026-12-02T09:00:00.000Z"))));
+
+    expect(await screen.findByTestId("import-status")).toBeInTheDocument();
+    expect(screen.queryByTestId("import-error")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("import-corrections")).not.toBeInTheDocument();
+  });
+
+  it("при отсутствии других источников закрывает доступ и показывает отозванное разрешение", async () => {
+    renderRevokedAnna();
+    await upload(exportConfig(withPermission(annaRepository("p9"))));
+    await screen.findByTestId("import-corrections");
+    await pick("Анна Белова", "Репозиторий");
+    setMoment("2026-12-02T10:00:00.000Z");
+
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+    expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+    expect(screen.getByTestId("explanation-item-p9")).toHaveAttribute("data-status", "revoked");
+    expect(
+      screen
+        .getAllByTestId(/^explanation-item-/)
+        .filter((row) => row.getAttribute("data-status") === "active"),
+    ).toHaveLength(0);
+  });
+
+  it("при другом активном источнике сохраняет доступ и называет группу", async () => {
+    renderRevokedAnna();
+    const file = {
+      ...seedConfig,
+      permissions: [
+        annaRepository("p9"),
+        {
+          id: "p10",
+          subject: { type: "group" as const, id: "accounting" },
+          serviceId: "repository",
+        },
+      ],
+    };
+    await upload(exportConfig(file));
+    await screen.findByTestId("import-corrections");
+    await pick("Анна Белова", "Репозиторий");
+    setMoment("2026-12-02T10:00:00.000Z");
+
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+    expect(screen.getByTestId("access-sources")).toHaveTextContent("Группа «Бухгалтерия»");
+    expect(screen.getByTestId("explanation-item-p9")).toHaveAttribute("data-status", "revoked");
+  });
+});
+
+describe("идентификаторы и файл версии 2", () => {
+  it("сохраняет прежние data-testid импорта и не показывает новые без поправок", async () => {
+    renderApp(MOSCOW);
+
+    expect(screen.getByTestId("import-input")).toBeInTheDocument();
+    expect(screen.getByTestId("export-link")).toBeInTheDocument();
+    expect(screen.getByTestId("access-result")).toBeInTheDocument();
+
+    await upload(exportConfig(seedConfig));
+    expect(await screen.findByTestId("import-status")).toBeInTheDocument();
+    expect(screen.queryByTestId("import-corrections")).not.toBeInTheDocument();
+  });
+
+  it("сохраняет отзыв при импорте файла версии 2", async () => {
+    const permission = {
+      id: "p6",
+      subject: { type: "user" as const, id: "anna" },
+      serviceId: "ledger",
+      validFrom: "2026-12-02T06:00:00.000Z",
+      validUntil: "2026-12-02T15:00:00.000Z",
+    };
+    renderMoscowWith({
+      ...seedConfig,
+      permissions: [{ ...permission, revokedAt: "2026-12-02T09:00:00.000Z" }],
+    });
+    const versionTwoFile = {
+      version: 2,
+      users: seedConfig.users,
+      groups: seedConfig.groups,
+      services: seedConfig.services,
+      permissions: [permission],
+    };
+
+    await upload(JSON.stringify(versionTwoFile));
+
+    expect(await screen.findByTestId("import-status")).toHaveTextContent("Конфигурация заменена");
+    expect(screen.getByTestId("import-corrections")).toHaveTextContent(
+      "Анна Белова: «Учёт», отзыв 02.12.2026, 12:00 UTC+03:00 (Europe/Moscow)",
+    );
+    expect(screen.queryByTestId("permission-revoke-p6")).not.toBeInTheDocument();
+    await pick("Анна Белова", "Учёт");
+    setMoment("2026-12-02T10:00:00.000Z");
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+    expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
   });
 });

@@ -20,11 +20,28 @@ const normalizedInterval = (interval: PermissionInterval): PermissionInterval =>
       }
     : {};
 
-const sameInterval = (permission: PermissionInterval, interval: PermissionInterval): boolean =>
-  (permission.validFrom === undefined ? undefined : canonical(permission.validFrom)) ===
-    interval.validFrom &&
-  (permission.validUntil === undefined ? undefined : canonical(permission.validUntil)) ===
-    interval.validUntil;
+const sameInterval = (left: PermissionInterval, right: PermissionInterval): boolean =>
+  (left.validFrom === undefined ? undefined : canonical(left.validFrom)) ===
+    (right.validFrom === undefined ? undefined : canonical(right.validFrom)) &&
+  (left.validUntil === undefined ? undefined : canonical(left.validUntil)) ===
+    (right.validUntil === undefined ? undefined : canonical(right.validUntil));
+
+type PermissionMatch = {
+  id?: string;
+  subject: Subject;
+  serviceId: string;
+  validFrom?: string;
+  validUntil?: string;
+};
+
+/**
+ * Одно и то же разрешение: совпадают субъект, сервис и обе нормализованные границы.
+ * Идентификатор не участвует. Постоянное и временное на одну пару различны.
+ */
+export const isSamePermission = (left: PermissionMatch, right: PermissionMatch): boolean =>
+  sameSubject(left.subject, right.subject) &&
+  left.serviceId === right.serviceId &&
+  sameInterval(left, right);
 
 const nextPermissionId = (config: Config): string => {
   const taken = new Set(config.permissions.map(({ id }) => id));
@@ -46,11 +63,8 @@ export const addPermission = (
   interval: PermissionInterval = {},
 ): Config => {
   const normalized = normalizedInterval(interval);
-  const exists = config.permissions.some(
-    (permission) =>
-      sameSubject(permission.subject, subject) &&
-      permission.serviceId === serviceId &&
-      sameInterval(permission, normalized),
+  const exists = config.permissions.some((permission) =>
+    isSamePermission(permission, { subject, serviceId, ...normalized }),
   );
   if (exists) {
     return config;

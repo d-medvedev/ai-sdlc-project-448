@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { calculateAccess, explainAccess as explainAccessInDomain } from "../domain/access";
 import type { AccessExplanation, AccessResult } from "../domain/access";
-import type { Config, Subject } from "../domain/model";
+import type { Config, Permission, Subject } from "../domain/model";
 import { exportConfig, parseConfigFile } from "./config-file";
+import { resolveImportConflicts } from "./import-conflicts";
 import { addPermission, applyRevoke, removePermission } from "./permissions";
 import type { PermissionInterval } from "./permissions";
 import { loadConfig, saveConfig } from "./storage";
+import { formatRevokedTerm } from "./term";
 import { formatLocalDateTime, parseLocalDateTime } from "./time";
 import type { ParseReason } from "./time";
 
@@ -33,7 +35,10 @@ export type RevokeResult =
   | { kind: "invalid"; message: string };
 export type AccessCheckResult = AccessResult | { error: string };
 export type ExplanationCheckResult = AccessExplanation | { error: string };
-export type ImportResult = { ok: true } | { ok: false; errors: string[] };
+export type ImportCorrection = { permissionId: string; text: string };
+export type ImportResult =
+  | { ok: true; corrections?: ImportCorrection[] }
+  | { ok: false; errors: string[] };
 
 export type Simulator = {
   config: Config;
@@ -116,6 +121,26 @@ const parseEvaluationMoment = (
     default:
       return { ok: false, error: "Укажите момент расчёта" };
   }
+};
+
+const recipientName = (config: Config, permission: Permission): string => {
+  const { subject } = permission;
+  if (subject.type === "user") {
+    return config.users.find(({ id }) => id === subject.id)?.name ?? subject.id;
+  }
+  const group = config.groups.find(({ id }) => id === subject.id)?.name ?? subject.id;
+  return `Группа «${group}»`;
+};
+
+/** Готовый текст поправки: имя получателя, сервис и момент отзыва в поясе приложения. */
+const describeImportCorrection = (
+  config: Config,
+  permission: Permission,
+  timeZone: string,
+): string => {
+  const service =
+    config.services.find(({ id }) => id === permission.serviceId)?.name ?? permission.serviceId;
+  return `${recipientName(config, permission)}: «${service}», отзыв ${formatRevokedTerm(permission, timeZone)}`;
 };
 
 // Слой приложения единственный отдаёт компонентам конфигурацию и результат расчёта и единственный
@@ -222,8 +247,19 @@ export const useSimulator = (timeZone: string = browserTimeZone()): Simulator =>
       if (!result.ok) {
         return result;
       }
-      replace(result.config);
-      return { ok: true };
+      const merged = resolveImportConflicts(config, result.config);
+      replace(merged.config);
+      const corrections: ImportCorrection[] = [];
+      for (const { permissionId } of merged.corrections) {
+        const permission = merged.config.permissions.find(({ id }) => id === permissionId);
+        if (permission !== undefined) {
+          corrections.push({
+            permissionId,
+            text: describeImportCorrection(merged.config, permission, timeZone),
+          });
+        }
+      }
+      return corrections.length > 0 ? { ok: true, corrections } : { ok: true };
     },
   };
 };

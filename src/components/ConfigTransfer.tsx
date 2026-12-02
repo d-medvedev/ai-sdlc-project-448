@@ -1,6 +1,6 @@
 import { Alert, Button, Group, List, Paper, Stack, Text, Title } from "@mantine/core";
 import { useState } from "react";
-import type { ImportResult } from "../app";
+import type { ImportCorrection, ImportResult } from "../app";
 
 type Props = {
   exportJson: () => string;
@@ -10,6 +10,7 @@ type Props = {
 export const ConfigTransfer = ({ exportJson, onImport }: Props) => {
   const [errors, setErrors] = useState<string[]>([]);
   const [imported, setImported] = useState(false);
+  const [corrections, setCorrections] = useState<ImportCorrection[]>([]);
 
   const handleFile = async (file: File | undefined) => {
     if (!file) {
@@ -18,6 +19,7 @@ export const ConfigTransfer = ({ exportJson, onImport }: Props) => {
     const result = onImport(await file.text());
     setImported(result.ok);
     setErrors(result.ok ? [] : result.errors);
+    setCorrections(result.ok ? (result.corrections ?? []) : []);
   };
 
   return (
@@ -48,6 +50,20 @@ export const ConfigTransfer = ({ exportJson, onImport }: Props) => {
           />
         </Group>
         {imported && <Text data-testid="import-status">Конфигурация заменена</Text>}
+        {imported && corrections.length > 0 && (
+          <Alert color="blue" title="Отзывы сохранены при импорте" data-testid="import-corrections">
+            <List>
+              {corrections.map((correction) => (
+                <List.Item
+                  key={correction.permissionId}
+                  data-testid={`import-correction-${correction.permissionId}`}
+                >
+                  {correction.text}
+                </List.Item>
+              ))}
+            </List>
+          </Alert>
+        )}
         {errors.length > 0 && (
           <Alert
             color="red"

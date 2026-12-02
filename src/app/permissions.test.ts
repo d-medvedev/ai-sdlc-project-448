@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { calculateAccess } from "../domain/access";
-import { addPermission, applyRevoke, removePermission } from "./permissions";
+import { addPermission, applyRevoke, isSamePermission, removePermission } from "./permissions";
 import { seedConfig } from "./seed";
 
 const accessOf = (config: typeof seedConfig, userId: string, serviceId: string) =>
@@ -183,5 +183,48 @@ describe("отзыв разрешения", () => {
     });
 
     expect(next.permissions).toHaveLength(revoked.permissions.length + 1);
+  });
+});
+
+describe("совпадение разрешений", () => {
+  const permission = {
+    id: "p7",
+    subject: { type: "user", id: "anna" } as const,
+    serviceId: "repository",
+    validFrom: "2026-12-02T06:00:00.000Z",
+    validUntil: "2026-12-02T15:00:00.000Z",
+  };
+
+  it("сравнивает нормализованные границы и не смотрит на id", () => {
+    expect(
+      isSamePermission(permission, {
+        ...permission,
+        id: "p9",
+        validFrom: "2026-12-02T09:00:00+03:00",
+      }),
+    ).toBe(true);
+  });
+
+  it("различает границы, субъекта, сервис и постоянное разрешение", () => {
+    expect(
+      isSamePermission(permission, {
+        ...permission,
+        validUntil: "2026-12-02T14:00:00.000Z",
+      }),
+    ).toBe(false);
+    expect(
+      isSamePermission(permission, {
+        ...permission,
+        subject: { type: "user", id: "boris" },
+      }),
+    ).toBe(false);
+    expect(isSamePermission(permission, { ...permission, serviceId: "mail" })).toBe(false);
+    expect(
+      isSamePermission(permission, {
+        id: "p7",
+        subject: { type: "user", id: "anna" },
+        serviceId: "repository",
+      }),
+    ).toBe(false);
   });
 });
