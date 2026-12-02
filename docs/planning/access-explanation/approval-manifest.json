@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "change": "access-explanation",
+  "algorithm": "sha256",
+  "taskNormalization": "checkbox-v1",
+  "generatedAt": "2026-12-02T01:20:02.542Z",
+  "artifacts": [
+    {
+      "path": "openspec/changes/access-explanation/design.md",
+      "sha256": "6211181f70ac09e9b312c80a3c1ce2b4ccd8fbfd36a34fad46456551ed8679a9"
+    },
+    {
+      "path": "openspec/changes/access-explanation/proposal.md",
+      "sha256": "777005075e129d56407055fb081ffae47e56e2378ee1d2a77b34cb2737a27daf"
+    },
+    {
+      "path": "openspec/changes/access-explanation/specs/access-calculation/spec.md",
+      "sha256": "e6010aa5295cd2896327b4711e548cc83005b7617e652d4f9084c18934015950"
+    },
+    {
+      "path": "openspec/changes/access-explanation/specs/access-explanation/spec.md",
+      "sha256": "5aeaad166cae2b0667a16ad86ee2713f61784cc0eea1534d4080094420deb2f5"
+    },
+    {
+      "path": "openspec/changes/access-explanation/tasks.md",
+      "sha256": "0d68f31f88e9cd2f19717f3b52c54fcd4839deb95f437bbae14004d9923dc44e"
+    }
+  ],
+  "aggregateSha256": "f002db9b2b238216a2f82de4bbe4a1e953aac91f689f11f319e929912973e8e0"
+}

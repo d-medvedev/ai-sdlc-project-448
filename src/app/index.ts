@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { calculateAccess } from "../domain/access";
-import type { AccessResult } from "../domain/access";
+import { calculateAccess, explainAccess as explainAccessInDomain } from "../domain/access";
+import type { AccessExplanation, AccessResult } from "../domain/access";
 import type { Config, Subject } from "../domain/model";
 import { exportConfig, parseConfigFile } from "./config-file";
 import { addPermission, applyRevoke, removePermission } from "./permissions";
@@ -13,7 +13,13 @@ export { filterUsersByGroup, resolveSelectedUser } from "./group-filter";
 export { formatPermissionTerm, formatRevokedTerm } from "./term";
 export { applyRevoke, addPermission, removePermission } from "./permissions";
 
-export type { AccessResult, AccessSource } from "../domain/access";
+export type {
+  AccessExplanation,
+  AccessResult,
+  AccessSource,
+  ExplanationItem,
+  PermissionState,
+} from "../domain/access";
 export type { Config, Group, Permission, Service, Subject, User } from "../domain/model";
 
 export type GrantResult =
@@ -26,6 +32,7 @@ export type RevokeResult =
   | { kind: "not-found"; message: string }
   | { kind: "invalid"; message: string };
 export type AccessCheckResult = AccessResult | { error: string };
+export type ExplanationCheckResult = AccessExplanation | { error: string };
 export type ImportResult = { ok: true } | { ok: false; errors: string[] };
 
 export type Simulator = {
@@ -36,6 +43,8 @@ export type Simulator = {
   evaluationTime: string;
   setEvaluationTime: (value: string) => void;
   checkAccess: (userId: string, serviceId: string) => AccessCheckResult;
+  /** Связанные разрешения пары с состояниями на момент расчёта. */
+  explainAccess: (userId: string, serviceId: string) => ExplanationCheckResult;
   grantPermission: (
     subject: Subject,
     serviceId: string,
@@ -91,6 +100,24 @@ const parseRevokeMoment = (
 
 const browserTimeZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
+const parseEvaluationMoment = (
+  evaluationTime: string,
+  timeZone: string,
+): { ok: true; instant: Date } | { ok: false; error: string } => {
+  const parsed = parseLocalDateTime(evaluationTime, timeZone);
+  if (parsed.ok) {
+    return { ok: true, instant: parsed.instant };
+  }
+  switch (parsed.reason) {
+    case "nonexistent":
+      return { ok: false, error: "Такого времени не существует" };
+    case "ambiguous":
+      return { ok: false, error: "Это время неоднозначно" };
+    default:
+      return { ok: false, error: "Укажите момент расчёта" };
+  }
+};
+
 // Слой приложения единственный отдаёт компонентам конфигурацию и результат расчёта и единственный
 // обращается к хранилищу браузера. Момент расчёта берётся здесь, модуль расчёта часы не читает.
 export const useSimulator = (timeZone: string = browserTimeZone()): Simulator => {
@@ -105,18 +132,19 @@ export const useSimulator = (timeZone: string = browserTimeZone()): Simulator =>
   };
 
   const checkAccess = (userId: string, serviceId: string): AccessCheckResult => {
-    const parsed = parseLocalDateTime(evaluationTime, timeZone);
+    const parsed = parseEvaluationMoment(evaluationTime, timeZone);
     if (!parsed.ok) {
-      switch (parsed.reason) {
-        case "nonexistent":
-          return { error: "Такого времени не существует" };
-        case "ambiguous":
-          return { error: "Это время неоднозначно" };
-        default:
-          return { error: "Укажите момент расчёта" };
-      }
+      return { error: parsed.error };
     }
     return calculateAccess(config, { userId, serviceId, at: parsed.instant });
+  };
+
+  const explainAccess = (userId: string, serviceId: string): ExplanationCheckResult => {
+    const parsed = parseEvaluationMoment(evaluationTime, timeZone);
+    if (!parsed.ok) {
+      return { error: parsed.error };
+    }
+    return explainAccessInDomain(config, { userId, serviceId, at: parsed.instant });
   };
 
   const grantPermission = (
@@ -184,6 +212,7 @@ export const useSimulator = (timeZone: string = browserTimeZone()): Simulator =>
     evaluationTime,
     setEvaluationTime,
     checkAccess,
+    explainAccess,
     grantPermission,
     revokePermission,
     removePermission: (permissionId) => replace(removePermission(config, permissionId)),

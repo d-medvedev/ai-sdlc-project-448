@@ -7,62 +7,113 @@ export type AccessQuery = {
   at: Date;
 };
 
+/** Состояние корректного разрешения на выбранный момент. */
+export type PermissionState = "active" | "pending" | "expired" | "revoked";
+
 export type AccessSource =
   | { kind: "direct"; permissionId: string }
   | { kind: "group"; permissionId: string; groupId: string };
 
 export type AccessResult = { granted: boolean; sources: AccessSource[] };
 
+export type ExplanationItem = AccessSource & { status: PermissionState };
+
+export type AccessExplanation = { items: ExplanationItem[] };
+
 const momentOf = (value: string): number | null => {
   const milliseconds = Date.parse(value);
   return Number.isFinite(milliseconds) ? milliseconds : null;
 };
 
-// Постоянное разрешение — только отсутствие обеих границ. Неполный или испорченный интервал
-// неактивен: дефект данных не должен превращаться в бессрочный доступ. Отзыв действует с
-// момента включительно (at >= revokedAt → нет доступа); неразбираемый revokedAt и revokedAt у
-// постоянного (дефект) — неактивно.
-const isActive = (permission: Permission, at: Date): boolean => {
+/**
+ * Единственное определение состояния разрешения. Порядок проверки фиксирован: active,
+ * revoked, pending, expired. Дефектные записи не получают ни одного из четырёх состояний и
+ * возвращают `"invalid"` — неполный или испорченный интервал не должен превращаться в доступ.
+ */
+export const permissionState = (permission: Permission, at: Date): PermissionState | "invalid" => {
   const { validFrom, validUntil, revokedAt } = permission;
   const moment = at.getTime();
 
+  // Постоянное разрешение — только отсутствие обеих границ. Отзыв у постоянного (дефект) неактивен.
   if (validFrom === undefined && validUntil === undefined) {
-    return revokedAt === undefined;
+    return revokedAt === undefined ? "active" : "invalid";
   }
   if (validFrom === undefined || validUntil === undefined) {
-    return false;
+    return "invalid";
   }
   const from = momentOf(validFrom);
   const until = momentOf(validUntil);
   if (from === null || until === null || from >= until) {
-    return false;
+    return "invalid";
   }
-  if (revokedAt === undefined) {
-    return from <= moment && moment < until;
+  let revoked: number | undefined;
+  if (revokedAt !== undefined) {
+    const parsed = momentOf(revokedAt);
+    if (parsed === null) {
+      return "invalid";
+    }
+    revoked = parsed;
   }
-  const revoked = momentOf(revokedAt);
-  if (revoked === null) {
-    return false;
+
+  if (from <= moment && moment < until && (revoked === undefined || moment < revoked)) {
+    return "active";
   }
-  return from <= moment && moment < until && moment < revoked;
+  if (revoked !== undefined && moment >= revoked && revoked < until) {
+    return "revoked";
+  }
+  if (moment < from) {
+    return "pending";
+  }
+  return "expired";
 };
 
-export const calculateAccess = (config: Config, query: AccessQuery): AccessResult => {
+type RelatedPermission = { permission: Permission; source: AccessSource };
+
+/** Связанные разрешения пары: прямые, затем групповые, в порядке конфигурации. */
+const relatedPermissions = (config: Config, query: AccessQuery): RelatedPermission[] => {
   const user = config.users.find((candidate) => candidate.id === query.userId);
   const groupIds = user?.groupIds ?? [];
   const forService = config.permissions.filter(
-    (permission) => permission.serviceId === query.serviceId && isActive(permission, query.at),
+    (permission) => permission.serviceId === query.serviceId,
   );
 
-  const direct: AccessSource[] = forService
+  const direct: RelatedPermission[] = forService
     .filter(({ subject }) => subject.type === "user" && subject.id === query.userId)
-    .map(({ id }) => ({ kind: "direct", permissionId: id }));
-  const viaGroups: AccessSource[] = forService
-    .filter(({ subject }) => subject.type === "group" && groupIds.includes(subject.id))
-    .map(({ id, subject }) => ({ kind: "group", permissionId: id, groupId: subject.id }));
+    .map((permission) => ({
+      permission,
+      source: { kind: "direct", permissionId: permission.id },
+    }));
+  const viaGroups: RelatedPermission[] = forService.flatMap((permission): RelatedPermission[] => {
+    const { subject } = permission;
+    if (subject.type !== "group" || !groupIds.includes(subject.id)) {
+      return [];
+    }
+    return [
+      {
+        permission,
+        source: { kind: "group", permissionId: permission.id, groupId: subject.id },
+      },
+    ];
+  });
 
-  // Прямые источники идут первыми, групповые следуют в порядке разрешений.
-  const sources = [...direct, ...viaGroups];
+  return [...direct, ...viaGroups];
+};
+
+export const calculateAccess = (config: Config, query: AccessQuery): AccessResult => {
+  const sources = relatedPermissions(config, query)
+    .filter(({ permission }) => permissionState(permission, query.at) === "active")
+    .map(({ source }) => source);
 
   return { granted: sources.length > 0, sources };
+};
+
+export const explainAccess = (config: Config, query: AccessQuery): AccessExplanation => {
+  const items: ExplanationItem[] = [];
+  for (const { permission, source } of relatedPermissions(config, query)) {
+    const status = permissionState(permission, query.at);
+    if (status !== "invalid") {
+      items.push({ ...source, status });
+    }
+  }
+  return { items };
 };
