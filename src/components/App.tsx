@@ -1,7 +1,7 @@
 import { Container, List, NativeSelect, Paper, Stack, Text, TextInput, Title } from "@mantine/core";
 import { useState } from "react";
 import { filterUsersByGroup, resolveSelectedUser, useSimulator } from "../app";
-import type { AccessSource, Config } from "../app";
+import type { AccessSource, Config, PermissionState } from "../app";
 import { ConfigTransfer } from "./ConfigTransfer";
 import { PermissionsPanel } from "./PermissionsPanel";
 
@@ -11,6 +11,19 @@ const describeSource = (source: AccessSource, config: Config): string => {
   }
   const group = config.groups.find((candidate) => candidate.id === source.groupId);
   return `Группа «${group?.name ?? source.groupId}»`;
+};
+
+const describeState = (status: PermissionState): string => {
+  switch (status) {
+    case "active":
+      return "действует";
+    case "pending":
+      return "ещё не началось";
+    case "expired":
+      return "истекло";
+    case "revoked":
+      return "отозвано";
+  }
 };
 
 type Props = {
@@ -24,6 +37,7 @@ export const App = ({ timeZone }: Props = {}) => {
     evaluationTime,
     setEvaluationTime,
     checkAccess,
+    explainAccess,
     grantPermission,
     revokePermission,
     removePermission,
@@ -35,6 +49,9 @@ export const App = ({ timeZone }: Props = {}) => {
   const [serviceId, setServiceId] = useState("");
 
   const result = userId && serviceId ? checkAccess(userId, serviceId) : null;
+  const explanation = userId && serviceId ? explainAccess(userId, serviceId) : null;
+  const explanationItems =
+    explanation !== null && !("error" in explanation) ? explanation.items : [];
   const sources = result !== null && !("error" in result) && result.granted ? result.sources : [];
   const answer =
     result === null
@@ -103,6 +120,24 @@ export const App = ({ timeZone }: Props = {}) => {
                 <List.Item key={source.permissionId}>{describeSource(source, config)}</List.Item>
               ))}
             </List>
+          )}
+          {explanation !== null && !("error" in explanation) && (
+            <Stack gap={4} mt="sm" data-testid="access-explanation">
+              {explanationItems.length === 0 ? (
+                <Text size="sm">Разрешений для этой пары нет</Text>
+              ) : (
+                explanationItems.map((item) => (
+                  <Text
+                    key={item.permissionId}
+                    size="sm"
+                    data-testid={`explanation-item-${item.permissionId}`}
+                    data-status={item.status}
+                  >
+                    {describeSource(item, config)} — {describeState(item.status)}
+                  </Text>
+                ))
+              )}
+            </Stack>
           )}
         </Paper>
         <PermissionsPanel

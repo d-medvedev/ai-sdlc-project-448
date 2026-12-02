@@ -35,6 +35,18 @@ const renderWithTimedPermission = () => {
 const localTimeOf = (iso: string): string =>
   formatLocalDateTime(new Date(iso), Intl.DateTimeFormat().resolvedOptions().timeZone);
 
+const MOSCOW = "Europe/Moscow";
+const moscowMoment = (iso: string): string => formatLocalDateTime(new Date(iso), MOSCOW);
+const setMoment = (iso: string) => {
+  fireEvent.change(screen.getByTestId("evaluation-time"), {
+    target: { value: moscowMoment(iso) },
+  });
+};
+const renderMoscowWith = (config: Config) => {
+  localStorage.setItem(STORAGE_KEY, exportConfig(config));
+  renderApp(MOSCOW);
+};
+
 const upload = async (text: string) => {
   const file = new File([text], "config.json", { type: "application/json" });
   await userEvent.setup().upload(screen.getByTestId("import-input"), file);
@@ -708,5 +720,259 @@ describe("атрибуты data-testid", () => {
     expect(screen.getByTestId("permission-revoked-at")).toBeInTheDocument();
     expect(screen.queryByTestId("permission-revoked-term-p3")).not.toBeInTheDocument();
     expect(screen.queryByTestId("permission-revoke-p1")).not.toBeInTheDocument();
+  });
+});
+
+describe("объяснение доступа на экране", () => {
+  it("показывает контейнер только для выбранной пары при допустимом моменте", async () => {
+    renderApp(MOSCOW);
+
+    expect(screen.queryByTestId("access-explanation")).not.toBeInTheDocument();
+
+    const events = userEvent.setup();
+    await events.selectOptions(screen.getByTestId("user-select"), "Анна Белова");
+    expect(screen.queryByTestId("access-explanation")).not.toBeInTheDocument();
+
+    await events.selectOptions(screen.getByTestId("service-select"), "Учёт");
+    expect(screen.getByTestId("access-explanation")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId("evaluation-time"), { target: { value: "" } });
+    expect(screen.queryByTestId("access-explanation")).not.toBeInTheDocument();
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Укажите момент расчёта");
+  });
+});
+
+describe("строки объяснения", () => {
+  it("называет прямое и групповое разрешения и их состояние", async () => {
+    renderApp(MOSCOW);
+    await pick("Анна Белова", "Учёт");
+
+    expect(screen.getByTestId("explanation-item-p1")).toHaveTextContent("Прямое разрешение");
+    expect(screen.getByTestId("explanation-item-p1")).toHaveTextContent("действует");
+    expect(screen.getByTestId("explanation-item-p2")).toHaveTextContent("Группа «Бухгалтерия»");
+    expect(screen.getByTestId("explanation-item-p2")).toHaveTextContent("действует");
+  });
+
+  it("не показывает разрешение чужой группы", async () => {
+    renderApp(MOSCOW);
+    await pick("Борис Каримов", "Репозиторий");
+
+    expect(screen.getByTestId("explanation-item-p3")).toBeInTheDocument();
+    expect(screen.queryByTestId("explanation-item-p4")).not.toBeInTheDocument();
+  });
+
+  it("показывает четыре состояния и их русские тексты", async () => {
+    const config: Config = {
+      ...seedConfig,
+      permissions: [
+        {
+          id: "revoked",
+          subject: { type: "user", id: "boris" },
+          serviceId: "repository",
+          validFrom: "2026-12-01T06:00:00.000Z",
+          validUntil: "2026-12-01T15:00:00.000Z",
+          revokedAt: "2026-12-01T10:00:00.000Z",
+        },
+        {
+          id: "alive",
+          subject: { type: "user", id: "boris" },
+          serviceId: "repository",
+          validFrom: "2026-12-01T06:00:00.000Z",
+          validUntil: "2026-12-01T15:00:00.000Z",
+        },
+      ],
+    };
+    renderMoscowWith(config);
+    await pick("Борис Каримов", "Репозиторий");
+
+    setMoment("2026-12-01T05:00:00.000Z");
+    expect(screen.getByTestId("explanation-item-revoked")).toHaveAttribute(
+      "data-status",
+      "pending",
+    );
+    expect(screen.getByTestId("explanation-item-revoked")).toHaveTextContent("ещё не началось");
+
+    setMoment("2026-12-01T09:00:00.000Z");
+    expect(screen.getByTestId("explanation-item-revoked")).toHaveAttribute("data-status", "active");
+    expect(screen.getByTestId("explanation-item-revoked")).toHaveTextContent("действует");
+
+    setMoment("2026-12-01T12:00:00.000Z");
+    expect(screen.getByTestId("explanation-item-revoked")).toHaveAttribute(
+      "data-status",
+      "revoked",
+    );
+    expect(screen.getByTestId("explanation-item-revoked")).toHaveTextContent("отозвано");
+
+    setMoment("2026-12-01T16:00:00.000Z");
+    expect(screen.getByTestId("explanation-item-alive")).toHaveAttribute("data-status", "expired");
+    expect(screen.getByTestId("explanation-item-alive")).toHaveTextContent("истекло");
+  });
+
+  it("меняет статус при смене момента без перезагрузки", async () => {
+    const config: Config = {
+      ...seedConfig,
+      permissions: [
+        {
+          id: "pr1",
+          subject: { type: "user", id: "boris" },
+          serviceId: "repository",
+          validFrom: "2026-12-01T06:00:00.000Z",
+          validUntil: "2026-12-01T15:00:00.000Z",
+          revokedAt: "2026-12-01T10:00:00.000Z",
+        },
+      ],
+    };
+    renderMoscowWith(config);
+    await pick("Борис Каримов", "Репозиторий");
+
+    setMoment("2026-12-01T09:00:00.000Z");
+    expect(screen.getByTestId("explanation-item-pr1")).toHaveAttribute("data-status", "active");
+
+    setMoment("2026-12-01T12:00:00.000Z");
+    expect(screen.getByTestId("explanation-item-pr1")).toHaveAttribute("data-status", "revoked");
+  });
+
+  it("оставляет отозванное прямое, пока доступ держит группа", async () => {
+    const config: Config = {
+      ...seedConfig,
+      permissions: [
+        {
+          id: "p6",
+          subject: { type: "user", id: "anna" },
+          serviceId: "ledger",
+          validFrom: "2026-12-01T06:00:00.000Z",
+          validUntil: "2026-12-01T15:00:00.000Z",
+          revokedAt: "2026-12-01T10:00:00.000Z",
+        },
+        seedConfig.permissions[1],
+      ],
+    };
+    renderMoscowWith(config);
+    await pick("Анна Белова", "Учёт");
+    setMoment("2026-12-01T12:00:00.000Z");
+
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+    expect(within(screen.getByTestId("access-sources")).getAllByRole("listitem")).toHaveLength(1);
+    expect(screen.getByTestId("access-sources")).toHaveTextContent("Группа «Бухгалтерия»");
+    expect(screen.getByTestId("access-sources")).not.toHaveTextContent("Прямое разрешение");
+    expect(screen.getByTestId("explanation-item-p6")).toHaveAttribute("data-status", "revoked");
+    expect(screen.getByTestId("explanation-item-p2")).toHaveAttribute("data-status", "active");
+  });
+
+  it("оставляет отозванное групповое, когда других источников нет", async () => {
+    const config: Config = {
+      ...seedConfig,
+      permissions: [
+        {
+          id: "pr3",
+          subject: { type: "group", id: "support" },
+          serviceId: "mail",
+          validFrom: "2026-12-01T06:00:00.000Z",
+          validUntil: "2026-12-01T15:00:00.000Z",
+          revokedAt: "2026-12-01T10:00:00.000Z",
+        },
+      ],
+    };
+    renderMoscowWith(config);
+    await pick("Борис Каримов", "Почта");
+    setMoment("2026-12-01T12:00:00.000Z");
+
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+    expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+    expect(screen.getByTestId("explanation-item-pr3")).toHaveAttribute("data-status", "revoked");
+    expect(screen.getByTestId("explanation-item-pr3")).toHaveTextContent("отозвано");
+  });
+
+  it("говорит об отсутствии разрешений у пары", async () => {
+    renderApp(MOSCOW);
+    await pick("Вера Лисицына", "Учёт");
+
+    expect(screen.getByTestId("access-explanation")).toHaveTextContent(
+      "Разрешений для этой пары нет",
+    );
+    expect(screen.queryAllByTestId(/^explanation-item-/)).toHaveLength(0);
+  });
+
+  it("держит число active-строк равным числу источников", async () => {
+    renderApp(MOSCOW);
+    await pick("Анна Белова", "Учёт");
+
+    const activeRows = screen
+      .getAllByTestId(/^explanation-item-/)
+      .filter((row) => row.getAttribute("data-status") === "active");
+    expect(activeRows).toHaveLength(2);
+    expect(within(screen.getByTestId("access-sources")).getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+  });
+
+  it("без active-строк не показывает доступ и источники", async () => {
+    const config: Config = {
+      ...seedConfig,
+      permissions: [
+        {
+          id: "expired",
+          subject: { type: "user", id: "boris" },
+          serviceId: "repository",
+          validFrom: "2026-12-01T06:00:00.000Z",
+          validUntil: "2026-12-01T15:00:00.000Z",
+        },
+      ],
+    };
+    renderMoscowWith(config);
+    await pick("Борис Каримов", "Репозиторий");
+    setMoment("2026-12-01T16:00:00.000Z");
+
+    expect(screen.getByTestId("explanation-item-expired")).toBeInTheDocument();
+    expect(
+      screen
+        .getAllByTestId(/^explanation-item-/)
+        .filter((row) => row.getAttribute("data-status") === "active"),
+    ).toHaveLength(0);
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+    expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+  });
+
+  it("показывает active-строки после импорта файла версии 1", async () => {
+    const versionOne = {
+      version: 1,
+      users: seedConfig.users,
+      groups: seedConfig.groups,
+      services: seedConfig.services,
+      permissions: seedConfig.permissions,
+    };
+    renderApp(MOSCOW);
+    await upload(JSON.stringify(versionOne));
+    await screen.findByTestId("import-status");
+    await pick("Анна Белова", "Учёт");
+
+    for (const moment of ["1990-01-01T00:00:00Z", "2100-12-31T23:59:00Z"]) {
+      setMoment(moment);
+      const rows = screen.getAllByTestId(/^explanation-item-/);
+      expect(rows.length).toBeGreaterThan(0);
+      for (const row of rows) {
+        expect(row).toHaveAttribute("data-status", "active");
+      }
+    }
+  });
+
+  it("сохраняет прежние идентификаторы и добавляет идентификаторы объяснения", async () => {
+    renderApp(MOSCOW);
+    await pick("Анна Белова", "Учёт");
+
+    for (const testId of [
+      "group-filter",
+      "user-select",
+      "service-select",
+      "evaluation-time",
+      "access-result",
+      "access-sources",
+      "permission-item-p1",
+      "permission-remove-p1",
+      "access-explanation",
+      "explanation-item-p1",
+      "explanation-item-p2",
+    ]) {
+      expect(screen.getByTestId(testId)).toBeInTheDocument();
+    }
   });
 });

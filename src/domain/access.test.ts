@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateAccess } from "./access";
+import { calculateAccess, explainAccess, permissionState } from "./access";
 import type { Config } from "./model";
 
 const config: Config = {
@@ -546,5 +546,304 @@ describe("неполный или некорректный интервал", ()
 
       expect(result).toEqual({ granted: false, sources: [] });
     }
+  });
+});
+
+describe("единый механизм состояний расчёта и объяснения", () => {
+  const userId = "boris";
+  const serviceId = "repository";
+
+  const base = (permissions: Config["permissions"]): Config => ({
+    users: [{ id: userId, name: "Борис Каримов", groupIds: [] }],
+    groups: [],
+    services: [{ id: serviceId, name: "Репозиторий" }],
+    permissions,
+  });
+
+  const temporary = (
+    id: string,
+    overrides: Partial<Config["permissions"][number]> = {},
+  ): Config["permissions"][number] => ({
+    id,
+    subject: { type: "user", id: userId },
+    serviceId,
+    validFrom: "2026-12-01T06:00:00.000Z",
+    validUntil: "2026-12-01T15:00:00.000Z",
+    ...overrides,
+  });
+
+  const moments = ["05:00", "06:00", "09:00", "10:00", "14:59", "15:00", "16:00"].map(
+    (hour) => new Date(`2026-12-01T${hour}:00.000Z`),
+  );
+
+  const configurations: { name: string; config: Config }[] = [
+    {
+      name: "постоянное",
+      config: base([{ id: "permanent", subject: { type: "user", id: userId }, serviceId }]),
+    },
+    { name: "временное без отзыва", config: base([temporary("temporary")]) },
+    {
+      name: "отозванное внутри интервала",
+      config: base([temporary("revoked-inside", { revokedAt: "2026-12-01T10:00:00.000Z" })]),
+    },
+    {
+      name: "отозванное до начала",
+      config: base([temporary("revoked-before", { revokedAt: "2026-12-01T04:00:00.000Z" })]),
+    },
+    {
+      name: "отозванное после окончания",
+      config: base([temporary("revoked-after", { revokedAt: "2026-12-01T18:00:00.000Z" })]),
+    },
+    { name: "дефектное", config: base([temporary("defective", { validUntil: undefined })]) },
+  ];
+
+  it("каждый источник расчёта — active-строка объяснения, и наоборот", () => {
+    for (const { config } of configurations) {
+      for (const at of moments) {
+        const result = calculateAccess(config, { userId, serviceId, at });
+        const explanation = explainAccess(config, { userId, serviceId, at });
+        const active = explanation.items
+          .filter((item) => item.status === "active")
+          .map(({ status: _status, ...source }) => source);
+
+        expect(active).toEqual(result.sources);
+        expect(result.granted).toBe(active.length > 0);
+        for (const source of result.sources) {
+          const item = explanation.items.find(
+            ({ permissionId }) => permissionId === source.permissionId,
+          );
+          expect(item).toMatchObject({ ...source, status: "active" });
+        }
+      }
+    }
+  });
+
+  it("дефектная запись не попадает ни в источники, ни в объяснение", () => {
+    const defective = configurations.find(({ name }) => name === "дефектное")!.config;
+
+    for (const at of moments) {
+      const result = calculateAccess(defective, { userId, serviceId, at });
+      const explanation = explainAccess(defective, { userId, serviceId, at });
+
+      expect(result).toEqual({ granted: false, sources: [] });
+      expect(explanation.items).toEqual([]);
+    }
+  });
+});
+
+describe("порядок состояний разрешения", () => {
+  const permission = {
+    id: "pr",
+    subject: { type: "user" as const, id: "boris" },
+    serviceId: "repository",
+    validFrom: "2026-12-01T06:00:00.000Z",
+    validUntil: "2026-12-01T15:00:00.000Z",
+  };
+
+  const cases: { revokedAt?: string; at: string; expected: string }[] = [
+    { at: "2026-12-01T05:00:00.000Z", expected: "pending" },
+    { at: "2026-12-01T06:00:00.000Z", expected: "active" },
+    { at: "2026-12-01T14:59:00.000Z", expected: "active" },
+    { at: "2026-12-01T15:00:00.000Z", expected: "expired" },
+    { at: "2026-12-01T16:00:00.000Z", expected: "expired" },
+    { revokedAt: "2026-12-01T10:00:00.000Z", at: "2026-12-01T05:00:00.000Z", expected: "pending" },
+    { revokedAt: "2026-12-01T10:00:00.000Z", at: "2026-12-01T09:00:00.000Z", expected: "active" },
+    {
+      revokedAt: "2026-12-01T10:00:00.000Z",
+      at: "2026-12-01T10:00:00.000Z",
+      expected: "revoked",
+    },
+    {
+      revokedAt: "2026-12-01T10:00:00.000Z",
+      at: "2026-12-01T14:59:00.000Z",
+      expected: "revoked",
+    },
+    {
+      revokedAt: "2026-12-01T10:00:00.000Z",
+      at: "2026-12-01T16:00:00.000Z",
+      expected: "revoked",
+    },
+    { revokedAt: "2026-12-01T04:00:00.000Z", at: "2026-12-01T03:59:00.000Z", expected: "pending" },
+    { revokedAt: "2026-12-01T04:00:00.000Z", at: "2026-12-01T04:00:00.000Z", expected: "revoked" },
+    { revokedAt: "2026-12-01T04:00:00.000Z", at: "2026-12-01T05:00:00.000Z", expected: "revoked" },
+    { revokedAt: "2026-12-01T04:00:00.000Z", at: "2026-12-01T12:00:00.000Z", expected: "revoked" },
+    { revokedAt: "2026-12-01T06:00:00.000Z", at: "2026-12-01T06:00:00.000Z", expected: "revoked" },
+    { revokedAt: "2026-12-01T18:00:00.000Z", at: "2026-12-01T16:00:00.000Z", expected: "expired" },
+    { revokedAt: "2026-12-01T15:00:00.000Z", at: "2026-12-01T16:00:00.000Z", expected: "expired" },
+  ];
+
+  it.each(cases)("$expected при revokedAt=$revokedAt и at=$at", ({ revokedAt, at, expected }) => {
+    expect(permissionState({ ...permission, revokedAt }, new Date(at))).toBe(expected);
+  });
+});
+
+describe("постоянные и дефектные записи в состоянии", () => {
+  const permanent = {
+    id: "permanent",
+    subject: { type: "user" as const, id: "boris" },
+    serviceId: "repository",
+  };
+
+  it("постоянное разрешение активно при любом моменте", () => {
+    for (const moment of ["1990-01-01T00:00:00Z", "2100-12-31T23:59:00Z"]) {
+      expect(permissionState(permanent, new Date(moment))).toBe("active");
+    }
+  });
+
+  const defective: { name: string; permission: Config["permissions"][number] }[] = [
+    {
+      name: "одна граница начала",
+      permission: { ...permanent, validFrom: "2026-12-01T06:00:00.000Z" },
+    },
+    {
+      name: "одна граница окончания",
+      permission: { ...permanent, validUntil: "2026-12-01T15:00:00.000Z" },
+    },
+    {
+      name: "неразбираемая граница",
+      permission: {
+        ...permanent,
+        validFrom: "not-a-date",
+        validUntil: "2026-12-01T15:00:00.000Z",
+      },
+    },
+    {
+      name: "начало равно окончанию",
+      permission: {
+        ...permanent,
+        validFrom: "2026-12-01T15:00:00.000Z",
+        validUntil: "2026-12-01T15:00:00.000Z",
+      },
+    },
+    {
+      name: "начало позже окончания",
+      permission: {
+        ...permanent,
+        validFrom: "2026-12-01T16:00:00.000Z",
+        validUntil: "2026-12-01T15:00:00.000Z",
+      },
+    },
+    {
+      name: "неразбираемый revokedAt",
+      permission: {
+        ...permanent,
+        validFrom: "2026-12-01T06:00:00.000Z",
+        validUntil: "2026-12-01T15:00:00.000Z",
+        revokedAt: "not-a-date",
+      },
+    },
+    {
+      name: "revokedAt у постоянного",
+      permission: { ...permanent, revokedAt: "2026-12-01T10:00:00.000Z" },
+    },
+  ];
+
+  it.each(defective)("$name не получает состояния при любом моменте", ({ permission }) => {
+    for (const moment of ["1990-01-01T00:00:00Z", "2100-12-31T23:59:00Z"]) {
+      expect(permissionState(permission, new Date(moment))).toBe("invalid");
+    }
+  });
+
+  it.each(defective)("$name неактивно и не попадает в объяснение", ({ permission }) => {
+    const config: Config = {
+      users: [{ id: "boris", name: "Борис Каримов", groupIds: [] }],
+      groups: [],
+      services: [{ id: "repository", name: "Репозиторий" }],
+      permissions: [permission],
+    };
+    const at = new Date("2026-12-01T10:00:00.000Z");
+
+    expect(calculateAccess(config, { userId: "boris", serviceId: "repository", at })).toEqual({
+      granted: false,
+      sources: [],
+    });
+    expect(explainAccess(config, { userId: "boris", serviceId: "repository", at })).toEqual({
+      items: [],
+    });
+  });
+});
+
+describe("объяснение перечисляет связанные разрешения пары", () => {
+  const config: Config = {
+    users: [
+      { id: "anna", name: "Анна Белова", groupIds: ["accounting", "support"] },
+      { id: "boris", name: "Борис Каримов", groupIds: [] },
+    ],
+    groups: [
+      { id: "accounting", name: "Бухгалтерия" },
+      { id: "development", name: "Разработка" },
+      { id: "support", name: "Поддержка" },
+    ],
+    services: [
+      { id: "ledger", name: "Учёт" },
+      { id: "mail", name: "Почта" },
+    ],
+    permissions: [
+      {
+        id: "group-support",
+        subject: { type: "group", id: "support" },
+        serviceId: "ledger",
+        validFrom: "2026-12-01T06:00:00.000Z",
+        validUntil: "2026-12-01T15:00:00.000Z",
+        revokedAt: "2026-12-01T10:00:00.000Z",
+      },
+      { id: "other-user", subject: { type: "user", id: "boris" }, serviceId: "ledger" },
+      {
+        id: "direct",
+        subject: { type: "user", id: "anna" },
+        serviceId: "ledger",
+        validFrom: "2026-12-01T06:00:00.000Z",
+        validUntil: "2026-12-01T15:00:00.000Z",
+      },
+      {
+        id: "group-accounting-expired",
+        subject: { type: "group", id: "accounting" },
+        serviceId: "ledger",
+        validFrom: "2026-12-01T06:00:00.000Z",
+        validUntil: "2026-12-01T09:00:00.000Z",
+      },
+      {
+        id: "other-group",
+        subject: { type: "group", id: "development" },
+        serviceId: "ledger",
+      },
+      {
+        id: "group-accounting-pending",
+        subject: { type: "group", id: "accounting" },
+        serviceId: "ledger",
+        validFrom: "2026-12-01T14:00:00.000Z",
+        validUntil: "2026-12-01T16:00:00.000Z",
+      },
+      {
+        id: "other-service",
+        subject: { type: "group", id: "accounting" },
+        serviceId: "mail",
+      },
+    ],
+  };
+
+  it("идёт прямыми, затем групповыми по конфигурации и пропускает чужие записи", () => {
+    const explanation = explainAccess(config, {
+      userId: "anna",
+      serviceId: "ledger",
+      at: new Date("2026-12-01T12:00:00.000Z"),
+    });
+
+    expect(explanation.items).toEqual([
+      { kind: "direct", permissionId: "direct", status: "active" },
+      { kind: "group", permissionId: "group-support", groupId: "support", status: "revoked" },
+      {
+        kind: "group",
+        permissionId: "group-accounting-expired",
+        groupId: "accounting",
+        status: "expired",
+      },
+      {
+        kind: "group",
+        permissionId: "group-accounting-pending",
+        groupId: "accounting",
+        status: "pending",
+      },
+    ]);
   });
 });

@@ -1,7 +1,19 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useSimulator } from "./index";
+import type {
+  AccessExplanation,
+  ExplanationCheckResult,
+  ExplanationItem,
+  PermissionState,
+} from "./index";
 import { seedConfig } from "./seed";
+
+const asExplanation = (result: ExplanationCheckResult): AccessExplanation | null =>
+  "error" in result ? null : result;
+
+const statusesOf = (items: ExplanationItem[]): PermissionState[] =>
+  items.map((item) => item.status);
 
 afterEach(() => {
   vi.useRealTimers();
@@ -385,6 +397,68 @@ describe("отзыв временного разрешения", () => {
     });
     expect(result.current.revokePermission(permissionId, "another-bad-value")).toEqual({
       kind: "already-revoked",
+    });
+  });
+});
+
+describe("объяснение доступа из хука", () => {
+  it("возвращает ошибки момента с сообщениями расчёта", () => {
+    const empty = renderHook(() => useSimulator("Europe/Moscow"));
+    act(() => empty.result.current.setEvaluationTime(""));
+    expect(empty.result.current.explainAccess("anna", "ledger")).toEqual({
+      error: "Укажите момент расчёта",
+    });
+
+    const nonexistent = renderHook(() => useSimulator("Europe/Berlin"));
+    act(() => nonexistent.result.current.setEvaluationTime("2026-03-29T02:30"));
+    expect(nonexistent.result.current.explainAccess("anna", "ledger")).toEqual({
+      error: "Такого времени не существует",
+    });
+
+    const ambiguous = renderHook(() => useSimulator("Europe/Berlin"));
+    act(() => ambiguous.result.current.setEvaluationTime("2026-10-25T02:30"));
+    expect(ambiguous.result.current.explainAccess("anna", "ledger")).toEqual({
+      error: "Это время неоднозначно",
+    });
+  });
+
+  it("возвращает строки объяснения и меняет состояния вместе с моментом", () => {
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+    act(() => {
+      result.current.grantPermission(
+        { type: "user", id: "anna" },
+        "repository",
+        "2026-12-01T09:00",
+        "2026-12-01T18:00",
+      );
+    });
+    const permissionId = result.current.config.permissions.at(-1)?.id ?? "";
+
+    act(() => result.current.setEvaluationTime("2026-12-01T10:00"));
+    const inside = asExplanation(result.current.explainAccess("anna", "repository"));
+    expect(inside?.items).toEqual([{ kind: "direct", permissionId, status: "active" }]);
+    expect(statusesOf(inside?.items ?? [])).toEqual(["active"]);
+
+    act(() => result.current.setEvaluationTime("2026-12-01T20:00"));
+    expect(asExplanation(result.current.explainAccess("anna", "repository"))?.items).toEqual([
+      { kind: "direct", permissionId, status: "expired" },
+    ]);
+
+    act(() => result.current.setEvaluationTime("2026-12-01T03:00"));
+    expect(asExplanation(result.current.explainAccess("anna", "repository"))?.items).toEqual([
+      { kind: "direct", permissionId, status: "pending" },
+    ]);
+  });
+
+  it("отдаёт объяснение учебной пары с прямым и групповым разрешениями", () => {
+    const { result } = renderHook(() => useSimulator("Europe/Moscow"));
+    act(() => result.current.setEvaluationTime("2026-12-01T10:00"));
+
+    expect(result.current.explainAccess("anna", "ledger")).toEqual({
+      items: [
+        { kind: "direct", permissionId: "p1", status: "active" },
+        { kind: "group", permissionId: "p2", groupId: "accounting", status: "active" },
+      ],
     });
   });
 });
