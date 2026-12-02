@@ -3,11 +3,11 @@
   "change": "import-revocation",
   "algorithm": "sha256",
   "taskNormalization": "checkbox-v1",
-  "generatedAt": "2026-12-02T12:40:28.662Z",
+  "generatedAt": "2026-12-02T12:48:15.019Z",
   "artifacts": [
     {
       "path": "openspec/changes/import-revocation/design.md",
-      "sha256": "2562dcbbd5a84e0e00435a50611e7e0c33b90024304a6ea8f9a39dd6c0038ffe"
+      "sha256": "c2a447e9fbc7ff786cb3faf52eeca808417e572f02f265f70821634af2d227bb"
     },
     {
       "path": "openspec/changes/import-revocation/proposal.md",
@@ -15,16 +15,16 @@
     },
     {
       "path": "openspec/changes/import-revocation/specs/config-import/spec.md",
-      "sha256": "4331f0c48704e2a99274ee8c9c29da2fd358e532d5d37be5214ee67cfe05aa3b"
+      "sha256": "e23eda6bbb4b67bd371a4f337cc86de7a76723cf37f75f9f13187578ff1a5260"
     },
     {
       "path": "openspec/changes/import-revocation/specs/temporary-permissions/spec.md",
-      "sha256": "a4a789590e5713183b3ce7ea55fcb77567e7d1c3b356352ef03ae6c25cab0c35"
+      "sha256": "31373f4ae0ac8322e2c026a20deeaa6a20f91cda8ec017bc7ca5602ea43d9550"
     },
     {
       "path": "openspec/changes/import-revocation/tasks.md",
-      "sha256": "2a43d5c9da322f9ac93e23f76dcb2e0d539b858473e86d3a1b89dbfbaee03fe1"
+      "sha256": "b3739674b8260e64b5e806c1fc0073c6c627734f519d89c0ff187a414c1d26a0"
     }
   ],
-  "aggregateSha256": "1515f1b28c095553ce58d1d9f660008ac4b99a35eb52d9697dc813129c4c8080"
+  "aggregateSha256": "1f7214bc6ca7df60bdfb0822e2a494855370ed448e64f00ca62bc0c1c688dd8b"
 }
