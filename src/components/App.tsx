@@ -42,7 +42,12 @@ export const App = ({ timeZone }: Props = {}) => {
     revokePermission,
     removePermission,
     exportJson,
-    importJson,
+    importState,
+    importPreview,
+    beginImportSelection,
+    prepareImport,
+    confirmImport,
+    cancelImport,
   } = useSimulator(timeZone);
   const [userId, setUserId] = useState("");
   const [groupId, setGroupId] = useState("");
@@ -147,7 +152,15 @@ export const App = ({ timeZone }: Props = {}) => {
           onRevoke={revokePermission}
           onRemove={removePermission}
         />
-        <ConfigTransfer exportJson={exportJson} onImport={importJson} />
+        <ConfigTransfer
+          exportJson={exportJson}
+          importState={importState}
+          importPreview={importPreview}
+          onBeginImport={beginImportSelection}
+          onPrepareImport={prepareImport}
+          onConfirmImport={confirmImport}
+          onCancelImport={cancelImport}
+        />
       </Stack>
     </Container>
   );

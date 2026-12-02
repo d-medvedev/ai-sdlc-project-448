@@ -27,6 +27,11 @@ const upload = async (text: string) => {
   await userEvent.setup().upload(screen.getByTestId("import-input"), file);
 };
 
+const uploadAndConfirm = async (text: string) => {
+  await upload(text);
+  await userEvent.setup().click(await screen.findByTestId("import-confirm"));
+};
+
 const configFile = (version: number, permissions: Config["permissions"]): string =>
   JSON.stringify({ version, ...seedConfig, permissions });
 
@@ -135,7 +140,7 @@ describe("импорт конфигурации", () => {
 
   it("заменяет конфигурацию целиком и сохраняет её в браузере", async () => {
     renderApp();
-    await upload(exportConfig(imported));
+    await uploadAndConfirm(exportConfig(imported));
     await screen.findByTestId("import-status");
 
     const items = screen.getAllByTestId(/^permission-item-/);
@@ -161,7 +166,7 @@ describe("импорт конфигурации", () => {
     renderApp();
     await upload("{oops");
     await screen.findByTestId("import-error");
-    await upload(exportConfig(imported));
+    await uploadAndConfirm(exportConfig(imported));
 
     await screen.findByTestId("import-status");
     expect(screen.queryByTestId("import-error")).not.toBeInTheDocument();
@@ -169,7 +174,7 @@ describe("импорт конфигурации", () => {
 
   it("принимает файл версии 1 и считает доступ на прошлый и будущий момент", async () => {
     renderApp("Europe/Moscow");
-    await upload(JSON.stringify({ version: 1, ...seedConfig }));
+    await uploadAndConfirm(JSON.stringify({ version: 1, ...seedConfig }));
 
     expect(await screen.findByTestId("import-status")).toHaveTextContent("Конфигурация заменена");
     await pickAccess("Анна Белова", "Учёт");
@@ -183,7 +188,7 @@ describe("импорт конфигурации", () => {
 
   it("принимает файл версии 2 с временными разрешениями без отзыва: кнопки у временных есть, у постоянных нет", async () => {
     renderApp("Europe/Moscow");
-    await upload(
+    await uploadAndConfirm(
       configFile(2, [
         temporaryPermission("p3", { type: "user", id: "boris" }, "repository"),
         seedConfig.permissions[0],
@@ -203,7 +208,7 @@ describe("импорт конфигурации", () => {
 
   it("принимает файл версии 3 с отозванным разрешением: термин виден, кнопки отзыва нет", async () => {
     renderApp("Europe/Moscow");
-    await upload(
+    await uploadAndConfirm(
       configFile(3, [
         temporaryPermission(
           "p3",
@@ -445,5 +450,58 @@ describe("экспорт конфигурации", () => {
       "download",
       "access-policy-config.json",
     );
+  });
+});
+
+describe("предпросмотр файлов прежних версий", () => {
+  it("файл версии 1 сначала показывает предпросмотр, затем применяется", async () => {
+    renderApp("Europe/Moscow");
+    const before = screen.getAllByTestId(/^permission-item-/).length;
+
+    await upload(JSON.stringify({ version: 1, ...seedConfig }));
+    await screen.findByTestId("import-preview");
+
+    expect(screen.queryByTestId("import-status")).not.toBeInTheDocument();
+    expect(screen.getAllByTestId(/^permission-item-/)).toHaveLength(before);
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+
+    await userEvent.setup().click(screen.getByTestId("import-confirm"));
+
+    expect(await screen.findByTestId("import-status")).toHaveTextContent("Конфигурация заменена");
+    expect(localStorage.getItem(STORAGE_KEY)).not.toBeNull();
+  });
+
+  it("файл версии 2 с совпадающим отзывом показывает kept и не сбрасывает момент", async () => {
+    localStorage.setItem(
+      STORAGE_KEY,
+      exportConfig({
+        ...seedConfig,
+        permissions: [
+          temporaryPermission(
+            "p3",
+            { type: "user", id: "boris" },
+            "repository",
+            "2026-12-01T09:00:00.000Z",
+          ),
+        ],
+      }),
+    );
+    renderApp("Europe/Moscow");
+    fireEvent.change(screen.getByTestId("evaluation-time"), {
+      target: { value: "2026-12-01T10:00" },
+    });
+
+    await upload(
+      configFile(2, [temporaryPermission("p3", { type: "user", id: "boris" }, "repository")]),
+    );
+    await screen.findByTestId("import-preview-kept-p3");
+
+    expect(screen.getByTestId("evaluation-time")).toHaveValue("2026-12-01T10:00");
+    await userEvent.setup().click(screen.getByTestId("import-confirm"));
+
+    expect(screen.getByTestId("import-corrections")).toHaveTextContent(
+      "Борис Каримов: «Репозиторий», отзыв 01.12.2026, 12:00 UTC+03:00 (Europe/Moscow)",
+    );
+    expect(screen.queryByTestId("permission-revoke-p3")).not.toBeInTheDocument();
   });
 });
