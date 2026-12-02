@@ -1,6 +1,6 @@
 # Объяснение доступа
 
-**id:** access-explanationy
+**id:** access-explanation
 
 **title:** Объяснение доступа
 
